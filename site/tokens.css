@@ -1,0 +1,14 @@
+:root,
+[data-appearance="light"] {
+  --ink: #1e1e1b;
+  --text: #52534e;
+  --soft: #63645e;
+  --accent: #f65c28;
+  --link: #b63b0f;
+  --paper: #fcfbf8;
+  --rule: #deddd6;
+  --shade: #f1f0ea;
+  --font: "Helvetica Neue", Arial, "PingFang SC", "Microsoft YaHei", sans-serif;
+  --serif: "Songti SC", "STSong", "Noto Serif CJK SC", serif;
+  --header: 76px;
+}

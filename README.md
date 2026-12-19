@@ -4,7 +4,7 @@
 
 **开发版** · ESP-IDF 6.1 · 684 × 1216 · 16 级灰度 · 16 MiB Flash · 8 MiB PSRAM
 
-[单文件离线模拟器](docs/web.md) · [使用指南](spec/development.md) · [构建与测试](docs/build.md) · [TypeScript 插件开发](docs/plugin-development.md) · [插件 SDK](spec/plugin-sdk.md) · [更新与回退](spec/maintenance.md) · [贡献指南](CONTRIBUTING.md)
+[静态官网与网页刷机](site/README.md) · [单文件离线模拟器](docs/web.md) · [使用指南](spec/development.md) · [构建与测试](docs/build.md) · [TypeScript 插件开发](docs/plugin-development.md) · [插件 SDK](spec/plugin-sdk.md) · [更新与回退](spec/maintenance.md) · [贡献指南](CONTRIBUTING.md)
 
 | 桌面 | 书架 | 正文 | 阅读工具 |
 | --- | --- | --- | --- |
