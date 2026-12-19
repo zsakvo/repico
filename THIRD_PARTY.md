@@ -23,4 +23,4 @@ ESP-IDF 及组件管理器下载的 FreeType、TinyUSB、esp_tinyusb 和 cJSON �
 
 ## 网页模拟器
 
-[网页构建](web/build.sh)使用 Emscripten 4.0.23、FreeType 2.13.3 和 zlib 1.3.1，与固件使用同一份 cJSON 源文件。浏览器侧的摘要与密钥派生由 [@noble/hashes](web/package.json) 提供。打包工具使用 esbuild 和 fflate，浏览器回归使用 Playwright。依赖版本与完整性信息见[锁文件](web/package-lock.json)。[站点打包脚本](web/distribute.mjs)会将运行所需的第三方声明汇入站点的 `licenses.txt`。
+[网页构建](web/build.sh)使用 Emscripten 4.0.23、FreeType 2.13.3 和 zlib 1.3.1，与固件使用同一份 cJSON 源文件。浏览器侧的摘要与密钥派生由 [@noble/hashes](web/package.json) 提供。打包工具使用 esbuild 和 fflate，浏览器回归使用 Playwright。依赖版本与完整性信息见[锁文件](web/package-lock.json)。[站点打包脚本](web/distribute.mjs)会将运行所需的第三方声明嵌入 HTML，可在侧栏底部下载 `licenses.txt`。

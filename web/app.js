@@ -223,7 +223,12 @@ function failed(message) {
 function boot() {
   ready=false
   worker?.terminate()
-  worker=new Worker("./worker.js",{type:"module"})
+  const url=URL.createObjectURL(new Blob([$("runtime").textContent],{type:"text/javascript"}))
+  try { worker=new Worker(url) }
+  catch { URL.revokeObjectURL(url); return failed("浏览器无法启动本地模拟器") }
+  const releaseURL=()=>URL.revokeObjectURL(url)
+  worker.addEventListener("message",releaseURL,{once:true})
+  worker.addEventListener("error",releaseURL,{once:true})
   worker.onerror=e=>failed(e.message||"加载失败")
   worker.onmessage=({data:d})=>{
     switch(d.type) {

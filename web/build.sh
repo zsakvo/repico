@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 cd "$(dirname "$0")/.."
-out=build/web
+out=build/web-tools/site
 mkdir -p "$out"
 node web/prepare.mjs
 json=build/web-tools/cjson
@@ -16,5 +16,4 @@ emcc -O2 -std=gnu11 -include stddef.h -Iplatform -Iui -Ireader -Ispec -Imain -Ir
     --embed-file main/pico_core.ttf --embed-file spec/assets/google-sans-flex-clock.ttf \
     --embed-file spec/assets/public/icons.bin --embed-file spec/assets/icon-names.txt \
     -o "$out/repico.mjs"
-sh web/assets.sh
 node web/distribute.mjs

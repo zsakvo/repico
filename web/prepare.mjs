@@ -3,7 +3,7 @@ import { mkdirSync, readFileSync, existsSync, writeFileSync } from "node:fs"
 import { execFileSync } from "node:child_process"
 import { zipSync } from "fflate"
 
-const out = "build/web"
+const out = "build/web-tools/site"
 const json = "build/web-tools/cjson"
 mkdirSync(json, {recursive:true})
 for (const [file, hash] of Object.entries({

@@ -1,4 +1,6 @@
-import createDevice from "./repico.mjs"
+import createDevice from "../build/web-tools/site/repico.mjs"
+import firmware from "../build/web-tools/site/repico.wasm"
+import samplePlugins from "../build/web-tools/site/samples.zip"
 import { sha256 } from "@noble/hashes/sha256"
 import { pbkdf2 } from "@noble/hashes/pbkdf2"
 import sample from "./samples.txt"
@@ -110,7 +112,9 @@ function install(items) {
 }
 
 async function boot() {
-  wasm = await createDevice({ digest:sha256, receive:(name,data)=>{received[name]=data},
+  wasm = await createDevice({
+    wasmBinary:firmware, locateFile:name=>name,
+    digest:sha256, receive:(name,data)=>{received[name]=data},
     derive:(pin,salt)=>pbkdf2(sha256,pin,salt,{c:10000,dkLen:32}) })
   fs = wasm.FS
   fs.mkdir("/card")
@@ -126,9 +130,7 @@ async function boot() {
   fs.mkdirTree(books)
   const first = !exists("/card/.initialized")
   if (first) {
-    const response = await fetch("./samples.zip")
-    if (!response.ok) throw Error("示例包未找到")
-    install(unpack(new Uint8Array(await response.arrayBuffer())))
+    install(unpack(samplePlugins))
     fs.writeFile(books+"沿海慢行.txt",sample)
     fs.writeFile("/card/.initialized","1")
   }

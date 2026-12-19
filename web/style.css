@@ -101,3 +101,5 @@ body.focus main{grid-template-columns:1fr}
  main{display:block}#stage{height:clamp(490px,77dvh,810px)}.tools{right:9px}.zoom{bottom:14px}#viewport{padding:22px 16px 78px}aside{border:0;border-top:1px solid var(--line)}nav{height:58px}
  body.focus #stage{height:100dvh}#toast{width:max-content}#drop{padding-block:14px}.parcel{width:76px;height:50px}
 }
+
+#licenses{margin-left:auto;flex:none}

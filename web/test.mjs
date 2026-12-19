@@ -1,17 +1,27 @@
 import { chromium } from "playwright-core"
 import assert from "node:assert/strict"
-import { zipSync, strToU8 } from "fflate"
-import { readFileSync } from "node:fs"
-import { spawn } from "node:child_process"
-import { once } from "node:events"
+import { zipSync, unzipSync, strToU8 } from "fflate"
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { pathToFileURL } from "node:url"
 
-const host=spawn(process.execPath,["serve.mjs"],{env:{...process.env,PORT:"0"}})
-const url=(await once(host.stdout,"data"))[0].toString().trim()
+const work=mkdtempSync(join(tmpdir(),"repico-offline-"))
+const file=join(work,"小纸 Pico 模拟器.html")
+const url=pathToFileURL(file).href
+const requests=new Set()
 let browser
 const errors=[]
 try {
+  const archive=unzipSync(readFileSync("../build/repico-web.zip"))
+  assert.deepEqual(Object.keys(archive),["repico-web.html"])
+  const html=readFileSync("../build/repico-web.html")
+  assert(Buffer.from(archive["repico-web.html"]).equals(html))
+  writeFileSync(file,html)
   browser=await chromium.launch(process.env.CHROME ? {executablePath:process.env.CHROME} : {channel:"chrome"})
-  const page=await browser.newPage({viewport:{width:1360,height:840}})
+  const context=await browser.newContext({viewport:{width:1360,height:840},offline:true})
+  context.on("request",r=>requests.add(r.url()))
+  const page=await context.newPage()
   page.setDefaultTimeout(5000)
   page.on("pageerror",err=>errors.push(String(err)))
   page.on("console",msg=>{if(msg.type()==="error") errors.push(msg.text())})
@@ -51,7 +61,10 @@ try {
   await play("2048")
   await home()
   console.log("Built-in plugins and permission gate passed")
-  const pkg=readFileSync("../build/web/org.example.calendar.zip")
+  const [download]=await Promise.all([page.waitForEvent("download"),page.click("#example")])
+  assert.equal(download.suggestedFilename(),"org.example.calendar.zip")
+  const pkg=readFileSync(await download.path())
+  assert(pkg.equals(readFileSync("../build/web-tools/site/org.example.calendar.zip")))
   await choose("example.zip",pkg)
   await play("月历")
   await home()
@@ -133,9 +146,18 @@ try {
   assert(await page.locator("body.focus").count())
   await page.keyboard.press("Escape")
   assert.deepEqual(errors,[])
+  await page.close()
+  const reopened=await context.newPage()
+  await reopened.goto(url)
+  await reopened.waitForSelector("#status.ready",{timeout:5000})
+  assert(await reopened.getByRole("button",{name:"打开 月历"}).count())
+  await reopened.click("#books")
+  assert(await reopened.getByRole("button",{name:"打开 随笔.txt"}).count())
+  assert.deepEqual([...requests].filter(u=>!u.startsWith("blob:") && !u.startsWith("data:")),[url])
+  console.log("Single HTML from file:// with network disabled, offline download and reopen passed")
   console.log("Malformed ZIP rejection, book import and mobile focus passed")
 } finally {
   console.log(errors)
   await browser?.close()
-  host.kill()
+  rmSync(work,{recursive:true,force:true})
 }

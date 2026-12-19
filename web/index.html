@@ -4,11 +4,10 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="theme-color" content="#f6f6f4">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; base-uri 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-__APP_HASH__' 'wasm-unsafe-eval'; worker-src blob:; connect-src 'none'; style-src 'unsafe-inline'; img-src data:; object-src 'none'; base-uri 'none'; form-action 'none'">
 <title>Repico · 小纸 Pico 模拟器</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23fa622c'/%3E%3Cpath d='M6 7L15 10V26L6 23ZM26 7L17 10V26L26 23Z' fill='white'/%3E%3C/svg%3E">
-<link rel="stylesheet" href="style.css">
-<script type="module" src="app.js"></script>
+<style>__STYLE__</style>
 </head>
 <body>
 <header>
@@ -70,14 +69,16 @@
         <span id="choose" data-icon="upload">选择文件</span>
       </button>
       <div class="rowHeading"><span id="heading">已安装插件</span><span id="count">0</span>
-        <a href="./org.example.calendar.zip" download id="example" data-icon="download">示例插件</a>
+        <a href="data:application/zip;base64,__EXAMPLE__" download="org.example.calendar.zip" id="example" data-icon="download">示例插件</a>
       </div>
       <div id="list"></div>
     </div>
-    <footer data-icon="storage"><span id="storage">虚拟存储卡 · 数据仅保存在本浏览器</span></footer>
+    <footer data-icon="storage"><span id="storage">虚拟存储卡 · 数据仅保存在本浏览器</span><a id="licenses" href="data:text/plain;charset=utf-8;base64,__LICENSES__" download="licenses.txt">许可</a></footer>
   </aside>
 </main>
 <dialog id="dialog"><div id="modal"></div><div id="actions"><button id="cancel">取消</button><button id="ok">确定</button></div></dialog>
 <div id="toast" role="status" hidden></div>
+<script id="runtime" type="application/octet-stream">__WORKER__</script>
+<script>__APP__</script>
 </body>
 </html>
