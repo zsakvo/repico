@@ -73,6 +73,10 @@ export default createApp
 
 TypeScript 负责降级到 ES5，Rollup 合并本地模块，[Node.js 打包器](../tools/plugin-template/repico/package.mjs)用 Ajv 校验清单、检查重复键与 UTF-8 字节限制，再用 fflate 生成 ZIP。脚本上限 192 KiB，清单上限 8 KiB。不要使用 npm 运行时依赖、浏览器或 Node.js API、动态导入和 Promise。Micro QuickJS 只实现部分标准库。通过类型检查仍需验证实际界面高度、可用内存和设备行为。
 
+## 在模拟器中试用
+
+打开[网页模拟器](web.md)，把 `dist/<id>.zip` 拖到插件区，确认安装后点三角按钮启动。插件保存在浏览器内的虚拟卡上，和真实设备的数据相互独立。
+
 ## 维护脚手架
 
 在固件仓库根目录运行 `node tools/create-repico.mjs --export`（或 `make plugin-kit`）导出 `build/create-repico.mjs`。只需把这个文件交给插件开发者。生成项目保留创建时的 SDK 快照，升级时用新脚手架生成临时项目，比对类型、配置和构建工具，再重新验证自己的源码。

@@ -18,6 +18,8 @@
 #ifdef ESP_PLATFORM
 #include "esp_random.h"
 #define lstat stat
+#elif defined(__EMSCRIPTEN__)
+#include "../web/crypto.h"
 #endif
 
 enum { MAGIC=0x314d4950, MAX_BOOK=128*1024*1024, CHUNK=8192 };
@@ -152,6 +154,8 @@ static void new_handle(char out[33])
     unsigned char bytes[16];
 #ifdef ESP_PLATFORM
     esp_fill_random(bytes,sizeof(bytes));
+#elif defined(__EMSCRIPTEN__)
+    web_random(bytes,sizeof(bytes));
 #else
     arc4random_buf(bytes,sizeof(bytes));
 #endif

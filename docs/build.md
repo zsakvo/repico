@@ -32,6 +32,8 @@ make inspect
 
 ## 主机预览
 
+要在浏览器内运行 WASM、安装插件或导入自己的图书，请按[网页模拟器指南](web.md)操作。以下命令使用原生 C 进程提供预览。
+
 先执行一次 `make firmware`，为主机编译准备 cJSON。在 `build/device/sd/books/` 放入公开或自有的 TXT、EPUB 测试副本，再运行以下命令。
 
 ```sh

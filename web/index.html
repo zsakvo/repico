@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#f6f6f4">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; base-uri 'none'">
+<title>Repico · 小纸 Pico 模拟器</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23fa622c'/%3E%3Cpath d='M6 7L15 10V26L6 23ZM26 7L17 10V26L26 23Z' fill='white'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="style.css">
+<script type="module" src="app.js"></script>
+</head>
+<body>
+<header>
+  <div class="brand"><svg width="36" height="36" viewBox="0 0 36 36" aria-hidden="true"><rect width="36" height="36" rx="10" fill="#f8632e"/><path d="M7 9.5q5.5 0 10 3v15q-4-3-10-3zm22 0q-5.5 0-10 3v15q4-3 10-3z" fill="white"/><path d="M19 10q3-4 7-4v2q-4 0-7 2" fill="#fff4cc"/></svg>Repico</div>
+  <span class="divide"></span><span class="subtitle">固件模拟器</span>
+  <span id="status" role="status">正在启动</span><span class="divide"></span>
+  <button class="guide" id="guide" data-icon="help">操作指南</button>
+</header>
+<main>
+  <section id="stage" aria-label="小纸 Pico 设备">
+    <div class="deviceName"><div data-icon="device">小纸 Pico</div><small>684 × 1216 <i></i> 16 级灰度</small></div>
+    <div class="tools">
+      <button id="screenshot" data-icon="camera" aria-label="保存屏幕截图" title="保存屏幕截图"></button>
+      <button id="restart" data-icon="restart" aria-label="重启模拟器" title="重启模拟器"></button>
+    </div>
+    <div id="viewport">
+      <div id="device">
+        <div id="panel"><canvas id="screen" width="684" height="1216" tabindex="0" aria-label="小纸 Pico 触摸屏"></canvas>
+          <div id="loading">正在加载固件…</div>
+        </div>
+        <div class="keys">
+          <button data-key="3" data-icon="left" aria-label="上一页" title="上一页  ←"></button>
+          <button data-key="2" data-icon="home" aria-label="返回桌面" title="返回桌面  Home"></button>
+          <button data-key="4" data-icon="right" aria-label="下一页" title="下一页  →"></button>
+        </div>
+      </div>
+    </div>
+    <div class="zoom">
+      <button id="minus" data-icon="minus" aria-label="缩小" title="缩小"></button>
+      <button id="percent" aria-label="适应窗口" title="适应窗口">100%</button>
+      <button id="plus" data-icon="plus" aria-label="放大" title="放大"></button>
+      <span class="divide"></span>
+      <button id="fit" data-icon="fit" aria-label="适应窗口" title="适应窗口"></button>
+      <button id="fullscreen" data-icon="full" aria-label="专注模式" title="专注模式"></button>
+    </div>
+  </section>
+  <aside>
+    <nav aria-label="虚拟存储卡">
+      <button aria-pressed="true" id="plugins" data-icon="puzzle">插件管理</button>
+      <button aria-pressed="false" id="books" data-icon="book">本地图书</button>
+    </nav>
+    <div class="content">
+      <input id="file" type="file" accept=".zip" hidden>
+      <button id="drop" disabled>
+        <svg class="parcel" viewBox="0 0 112 76" aria-hidden="true">
+          <ellipse cx="56" cy="66" rx="34" ry="5" fill="#d7834d" opacity=".12"/>
+          <path d="M30 28 56 18 82 28 56 40Z" fill="#d65d1b"/>
+          <path d="M30 28 21 18 46 9 56 18ZM82 28 91 18 67 9 56 18Z" fill="#ffb779"/>
+          <g transform="rotate(-10 57 21)">
+            <rect x="43" y="5" width="29" height="33" rx="5" fill="#fffbf6" stroke="#ffa464" stroke-width="1.5"/>
+            <path d="M57 28V13m-6 6 6-6 6 6" stroke="#fb6a27" stroke-linecap="round" stroke-linejoin="round" stroke-width="3" fill="none"/>
+          </g>
+          <path d="M30 28 56 39V68L30 56Z" fill="#ff914e"/><path d="M82 28 56 39V68L82 56Z" fill="#ed641f"/>
+          <path d="M30 28 56 39 46 51 19 39Z" fill="#ffc48c"/><path d="M82 28 56 39 66 51 93 39Z" fill="#ffac64"/>
+          <path d="m62 60 8-3.5" stroke="#ffddb9" stroke-width="2.5" stroke-linecap="round"/>
+          <path d="M12 24V16M8 20H16M94 52v7m-3.5-3.5h7" stroke="#ff9848" stroke-width="2" stroke-linecap="round"/><circle cx="97" cy="13" r="2.4" fill="#ffd193"/><circle cx="17" cy="51" r="1.8" fill="#ffd193"/>
+        </svg>
+        <span id="dropTitle">拖放插件 ZIP 到这里</span>
+        <span id="choose" data-icon="upload">选择文件</span>
+      </button>
+      <div class="rowHeading"><span id="heading">已安装插件</span><span id="count">0</span>
+        <a href="./org.example.calendar.zip" download id="example" data-icon="download">示例插件</a>
+      </div>
+      <div id="list"></div>
+    </div>
+    <footer data-icon="storage"><span id="storage">虚拟存储卡 · 数据仅保存在本浏览器</span></footer>
+  </aside>
+</main>
+<dialog id="dialog"><div id="modal"></div><div id="actions"><button id="cancel">取消</button><button id="ok">确定</button></div></dialog>
+<div id="toast" role="status" hidden></div>
+</body>
+</html>

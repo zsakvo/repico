@@ -11,6 +11,8 @@
 #ifdef ESP_PLATFORM
 #include "psa/crypto.h"
 #define lstat stat
+#elif defined(__EMSCRIPTEN__)
+#include "../web/crypto.h"
 #elif defined(__APPLE__)
 #include <CommonCrypto/CommonDigest.h>
 #else
@@ -28,6 +30,8 @@ static bool digest(const void *p,size_t n,unsigned char out[32])
 #ifdef ESP_PLATFORM
     size_t len=0;
     return !psa_crypto_init() && !psa_hash_compute(PSA_ALG_SHA_256,p,n,out,32,&len) && len==32;
+#elif defined(__EMSCRIPTEN__)
+    return web_sha256(p,n,out);
 #elif defined(__APPLE__)
     return CC_SHA256(p,(CC_LONG)n,out)!=NULL;
 #else

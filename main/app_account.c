@@ -5,6 +5,8 @@
 #ifdef ESP_PLATFORM
 #include "nvs.h"
 #include "psa/crypto.h"
+#elif defined(__EMSCRIPTEN__)
+#include "../web/crypto.h"
 #elif defined(__APPLE__)
 #include <CommonCrypto/CommonDigest.h>
 #else
@@ -30,6 +32,8 @@ static bool hash(const void *data,size_t len,uint8_t out[32])
     size_t n=0;
     return psa_crypto_init()==PSA_SUCCESS &&
         psa_hash_compute(PSA_ALG_SHA_256,data,len,out,32,&n)==PSA_SUCCESS && n==32;
+#elif defined(__EMSCRIPTEN__)
+    return web_sha256(data,len,out);
 #elif defined(__APPLE__)
     return CC_SHA256(data,(CC_LONG)len,out)!=NULL;
 #else

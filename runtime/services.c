@@ -24,6 +24,8 @@
 #ifdef ESP_PLATFORM
 #include "esp_random.h"
 #define lstat stat
+#elif defined(__EMSCRIPTEN__)
+#include "../web/crypto.h"
 #elif defined(__linux__)
 #include <sys/random.h>
 #endif
@@ -78,6 +80,8 @@ static bool token(char out[TOKEN])
     unsigned char bytes[16];
 #ifdef ESP_PLATFORM
     esp_fill_random(bytes,sizeof(bytes));
+#elif defined(__EMSCRIPTEN__)
+    if (!web_random(bytes,sizeof(bytes))) return false;
 #elif defined(__linux__)
     if (getrandom(bytes,sizeof(bytes),0)!=sizeof(bytes)) return false;
 #else

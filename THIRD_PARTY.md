@@ -20,3 +20,7 @@
 ESP-IDF 及组件管理器下载的 FreeType、TinyUSB、esp_tinyusb 和 cJSON 不存放在本仓库。固定版本见 [lumi/dependencies.lock](lumi/dependencies.lock)。构建可分发的二进制包前，应单独核查实际链接的组件、第三方声明、对应源码及重新链接材料，尤其是 epdiy。请勿仅凭顶层许可证标注整个固件镜像。
 
 公开构建随附的图标由 [tools/icons.py](tools/icons.py) 生成。完整中文字体按需下载。联网插件引用外部服务，示例不随附账号、商业书籍或下载得到的图书封面。
+
+## 网页模拟器
+
+[网页构建](web/build.sh)使用 Emscripten 4.0.23、FreeType 2.13.3 和 zlib 1.3.1，与固件使用同一份 cJSON 源文件。浏览器侧的摘要与密钥派生由 [@noble/hashes](web/package.json) 提供。打包工具使用 esbuild 和 fflate，浏览器回归使用 Playwright。依赖版本与完整性信息见[锁文件](web/package-lock.json)。[站点打包脚本](web/distribute.mjs)会将运行所需的第三方声明汇入站点的 `licenses.txt`。

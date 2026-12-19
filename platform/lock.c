@@ -5,6 +5,8 @@
 #ifndef PSA_WANT_ALG_PBKDF2_HMAC
 #error "PIN operations require PBKDF2-HMAC"
 #endif
+#elif defined(__EMSCRIPTEN__)
+#include "../web/crypto.h"
 #elif defined(__APPLE__)
 #include <CommonCrypto/CommonKeyDerivation.h>
 #include <stdlib.h>
@@ -63,6 +65,8 @@ static bool random_salt(uint8_t *out)
 {
 #ifdef ESP_PLATFORM
     return !psa_crypto_init() && !psa_generate_random(out,16);
+#elif defined(__EMSCRIPTEN__)
+    return web_random(out,16);
 #elif defined(__APPLE__)
     arc4random_buf(out,16);
     return true;
@@ -83,6 +87,8 @@ static bool derive(const uint8_t *digits, const uint8_t *salt, uint8_t *out)
               !psa_key_derivation_output_bytes(&op,out,32);
     psa_key_derivation_abort(&op);
     return ok;
+#elif defined(__EMSCRIPTEN__)
+    return web_derive(digits,salt,out);
 #elif defined(__APPLE__)
     return !CCKeyDerivationPBKDF(kCCPBKDF2,(const char *)digits,4,salt,16,
                                  kCCPRFHmacAlgSHA256,10000,out,32);

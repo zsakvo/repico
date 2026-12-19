@@ -129,6 +129,9 @@ bool app_move(const char *src, const char *dst)
 #ifdef ESP_PLATFORM
     // FatFS f_rename rejects a destination that already exists.
     return !rename(src,dst);
+#elif defined(__EMSCRIPTEN__)
+    // Only the emulator worker can mutate this virtual filesystem.
+    return absent(dst) && !rename(src,dst);
 #elif defined(__APPLE__)
     return !renamex_np(src,dst,RENAME_EXCL);
 #else
