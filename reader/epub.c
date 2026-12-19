@@ -68,11 +68,13 @@ static size_t entity(const char *code, char utf[4])
 static bool attr(const char *s, const char *key, char *out, size_t size)
 {
     *out = 0;
+    if (!*s) return false;
+    size_t key_len = strlen(key);
     while (*s) {
         while (ascii_space((unsigned char)*s)) ++s;
         const char *start = s;
         while (*s && *s != '=' && !ascii_space((unsigned char)*s)) ++s;
-        bool match = (size_t)(s-start) == strlen(key) && !strncasecmp(start, key, s-start);
+        bool match = (size_t)(s-start) == key_len && !strncasecmp(start, key, key_len);
         while (ascii_space((unsigned char)*s)) ++s;
         if (*s != '=') continue;
         ++s;
@@ -779,7 +781,7 @@ static int handle_tag(Epub *e)
     if (p->kind != BODY) return metadata(e, tag, attrs, close);
     if (!strcmp(tag, "body")) p->body = !close;
     if (!p->body) return RD_OK;
-    if (p->styled || (!close && (strstr(attrs,"style") || !strcmp(tag,"hr")))) {
+    if (p->styled || (!close && ((*attrs && strstr(attrs,"style")) || !strcmp(tag,"hr")))) {
         int err=style_element(e,tag,attrs,close,empty);
         if (err || p->hidden || (p->styled && image_tag(tag))) return err;
     }
@@ -788,7 +790,7 @@ static int handle_tag(Epub *e)
         if (err) return err;
     }
     char id[ZIP_PATH];
-    if (!close && (attr(attrs,"id",id,sizeof(id)) || attr(attrs,"xml:id",id,sizeof(id)))) {
+    if (!close && *attrs && (attr(attrs,"id",id,sizeof(id)) || attr(attrs,"xml:id",id,sizeof(id)))) {
         int err=named_anchor(e,id);
         if (err) return err;
     }

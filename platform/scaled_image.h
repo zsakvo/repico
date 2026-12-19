@@ -23,9 +23,9 @@ static int sample_col(const Sampled *s,int x)
     return sample_at(x,s->sw,s->cw,s->w);
 }
 
-static int gray_alpha(int gray,int alpha)
+static inline int gray_alpha(int gray,int alpha)
 {
-    return ((gray+8)/17)*16+(alpha+8)/17;
+    return ((((gray+8)*241)>>12)<<4) | (((alpha+8)*241)>>12);
 }
 
 // Consume all baseline entropy blocks, but IDCT only the luminance samples
@@ -119,33 +119,54 @@ uint32_t rd_crc(uint32_t crc,const void *data,size_t bytes);
 
 static bool png_line(PngStream *p,Sampled *out)
 {
-    uint8_t *pixels=p->row+1;
-    if (p->row_no>=out->sh || p->row[0]>4) return false;
-    int span=p->channels;
-    for (int i=0;i<p->width;++i) {
-        int a=i<span ? 0 : pixels[i-span], b=p->above[i], c=i<span ? 0 : p->above[i-span];
-        switch (p->row[0]) {
-        case 1: pixels[i]+=a; break;
-        case 2: pixels[i]+=b; break;
-        case 3: pixels[i]+=(a+b)/2; break;
-        case 4: pixels[i]+=stbi__paeth(a,b,c); break;
-        }
+    uint8_t *pixels=p->row+1, *above=p->above;
+    int filter=p->row[0];
+    if (p->row_no>=out->sh || filter>4) return false;
+    int span=p->channels, w=p->width;
+    switch (filter) {
+    case 1:
+        for (int i=span;i<w;++i) pixels[i]+=pixels[i-span];
+        break;
+    case 2:
+        for (int i=0;i<w;++i) pixels[i]+=above[i];
+        break;
+    case 3:
+        for (int i=0;i<span;++i) pixels[i]+=above[i]>>1;
+        for (int i=span;i<w;++i) pixels[i]+=(pixels[i-span]+above[i])>>1;
+        break;
+    case 4:
+        for (int i=0;i<span;++i) pixels[i]+=above[i];
+        for (int i=span;i<w;++i) pixels[i]+=stbi__paeth(pixels[i-span],above[i],above[i-span]);
+        break;
     }
-    while (p->output_row<out->h && sample_row(out,p->output_row)==p->row_no) {
-        uint8_t *line=out->pixels+p->output_row*out->w;
+    if (p->output_row<out->h && sample_row(out,p->output_row)==p->row_no) {
+        int den=2*out->w, step=2*out->cw;
+        int q0=(out->sw-out->cw)/2+out->cw/den, r0=out->cw%den;
+        int qs=step/den, rs=step%den;
+        uint8_t *first_line=out->pixels+p->output_row*out->w;
+        int col=q0, rem=r0;
         for (int x=0;x<out->w;++x) {
-            const uint8_t *v=pixels+sample_col(out,x)*span;
+            const uint8_t *v=pixels+col*span;
+            int gray, alpha;
             if (p->color==3) {
                 if (*v>=p->palette_size) return false;
                 v=p->palette[*v];
+                gray=stbi__compute_y(v[0],v[1],v[2]);
+                alpha=v[3];
+            } else {
+                gray=span<=2 ? *v : stbi__compute_y(v[0],v[1],v[2]);
+                alpha=span==4 ? v[3] : span==2 ? v[1] : 255;
             }
-            int gray=span<=2 && p->color!=3 ? *v : stbi__compute_y(v[0],v[1],v[2]);
-            int alpha=p->color==3 || span==4 ? v[3] : span==2 ? v[1] : 255;
-            line[x]=gray_alpha(gray,alpha);
+            first_line[x]=(uint8_t)gray_alpha(gray,alpha);
+            col+=qs; rem+=rs; if (rem>=den) { rem-=den; ++col; }
         }
         ++p->output_row;
+        while (p->output_row<out->h && sample_row(out,p->output_row)==p->row_no) {
+            memcpy(out->pixels+p->output_row*out->w,first_line,(size_t)out->w);
+            ++p->output_row;
+        }
     }
-    memcpy(p->above,pixels,p->width);
+    memcpy(above,pixels,w);
     p->pos=0;
     ++p->row_no;
     return true;

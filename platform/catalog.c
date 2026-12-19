@@ -1,4 +1,5 @@
 #include "catalog.h"
+#include "fs_util.h"
 #include "manifest.h"
 #include "raster.h"
 #include <dirent.h>
@@ -8,12 +9,10 @@
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
-#include <sys/stat.h>
 #include <unistd.h>
 #ifdef ESP_PLATFORM
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
-#define lstat stat
 #endif
 
 bool clean_text(const char *text, size_t capacity)
@@ -44,21 +43,15 @@ bool path_join(char out[RD_PATH], const char *dir, const char *name)
     return true;
 }
 
-static bool folder(const char *path)
-{
-    struct stat st;
-    return !lstat(path, &st) && S_ISDIR(st.st_mode);
-}
-
 bool sources_init(Sources *s, const char *sd, const char *flash)
 {
     memset(s, 0, sizeof(*s));
     atomic_init(&s->cancel, false);
-    if (sd && strlen(sd) < RD_PATH && folder(sd)) strcpy(s->sd, sd);
-    if (flash && strlen(flash) < RD_PATH && folder(flash)) strcpy(s->flash, flash);
+    if (sd && strlen(sd) < RD_PATH && fs_is_dir(sd)) strcpy(s->sd, sd);
+    if (flash && strlen(flash) < RD_PATH && fs_is_dir(flash)) strcpy(s->flash, flash);
     const char *root = *s->sd ? s->sd : s->flash;
     if (!path_join(s->cache, root, ".pico-next")) return false;
-    return !mkdir(s->cache, 0755) || (errno == EEXIST && folder(s->cache));
+    return fs_ensure_dir(s->cache, 0755);
 }
 
 static const char *base(const char *path)
@@ -199,19 +192,25 @@ static void walk(Catalog *c, const Sources *s, char *path, size_t root, bool int
 static const char *cover(Catalog *c, const Sources *s, const SharedBook *b)
 {
     const char *root = b->internal ? s->flash : s->sd;
-    const char *rel = b->path + strlen(root) + 1;
+    size_t root_len = strlen(root) + 1;
+    const char *rel = b->path + root_len;
     if (!strncasecmp(rel, "books/", 6)) rel += 6;
+    const char *bname = base(rel);
+    size_t rel_n = (size_t)(strrchr(rel, '.') - rel);
+    size_t base_n = (size_t)(strrchr(bname, '.') - bname);
+    int rel_c = (unsigned char)rel[0] | 32, base_c = (unsigned char)bname[0] | 32;
     const char *alt = "";
     for (int i = 0; i < c->photos; ++i) {
         const SharedEntry *p = c->photo + i;
         if (p->internal != b->internal) continue;
-        const char *r = p->path + strlen(root) + 1;
+        const char *r = p->path + root_len;
         if (strncasecmp(r, "covers/", 7)) continue;
         r += 7;
-        size_t n = strrchr(r, '.') - r;
-        if (n == (size_t)(strrchr(rel, '.') - rel) && !strncasecmp(r, rel, n)) return p->path;
-        if (n == (size_t)(strrchr(base(rel), '.') - base(rel)) && !strncasecmp(r, base(rel), n))
-            alt = p->path;
+        int rc = (unsigned char)r[0] | 32;
+        if (rc != rel_c && rc != base_c) continue;
+        size_t n = (size_t)(strrchr(r, '.') - r);
+        if (n == rel_n && !strncasecmp(r, rel, n)) return p->path;
+        if (n == base_n && !strncasecmp(r, bname, n)) alt = p->path;
     }
     return alt;
 }
@@ -275,7 +274,7 @@ static bool file_stamp(const char *root, const char *path, uint64_t bytes, int64
     for (char *p=parent+n; *p; ++p) {
         if (*p!='/') continue;
         *p=0;
-        if (!folder(parent)) return false;
+        if (!fs_is_dir(parent)) return false;
         *p='/';
     }
     if (lstat(path,&st) || !S_ISREG(st.st_mode) || (uint64_t)st.st_size!=bytes) return false;
@@ -315,7 +314,7 @@ int catalog_shelf(Catalog *c, int index, bool hidden)
     snprintf(key,sizeof(key),"shelf-%016llx",(unsigned long long)rd_path_id(b->path));
     ShelfRef ref;
     uint32_t generation;
-    if (!folder(*c->volume[0] ? c->volume[0] : c->volume[1]) || !folder(c->cache) ||
+    if (!fs_is_dir(*c->volume[0] ? c->volume[0] : c->volume[1]) || !fs_is_dir(c->cache) ||
         !path_join(path,c->cache,key) || !book_record(path,&ref,sizeof(ref),&generation)) return RD_IO;
     if (generation && (!clean_text(ref.book,RD_PATH) || strcmp(ref.book,b->path))) return RD_FORMAT;
     memset(&ref,0,sizeof(ref));
@@ -345,8 +344,8 @@ static void read_shelf(Catalog *c, const char *path, const char *key)
 
 static void read_references(Catalog *c, const Sources *s)
 {
-    if (!folder(*s->sd ? s->sd : s->flash)) return;
-    DIR *dir = folder(s->cache) ? opendir(s->cache) : NULL;
+    if (!fs_is_dir(*s->sd ? s->sd : s->flash)) return;
+    DIR *dir = fs_is_dir(s->cache) ? opendir(s->cache) : NULL;
     if (!dir) return;
     struct dirent *item;
     bool checked[FILE_CAP]={0};
@@ -394,7 +393,7 @@ int catalog_cover(Catalog *c, const Sources *s, int index, int photo)
     cover_key(b,key);
     CoverRef ref;
     uint32_t generation;
-    if (!*s->cache || !folder(*s->sd ? s->sd : s->flash) || !folder(s->cache) ||
+    if (!*s->cache || !fs_is_dir(*s->sd ? s->sd : s->flash) || !fs_is_dir(s->cache) ||
         !path_join(path,s->cache,key) ||
         !book_record(path,&ref,sizeof(ref),&generation)) return RD_IO;
     if (generation && (!clean_text(ref.book,RD_PATH) || strcmp(ref.book,b->path))) return RD_FORMAT;

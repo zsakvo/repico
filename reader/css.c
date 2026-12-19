@@ -3,22 +3,24 @@
 
 // Deliberately small CSS subset. Selectors and declaration lists live for
 // one archive. Inline rules and the element stack reset at each spine item.
-enum { MAX_SHEETS=16, MAX_RULES=256, MAX_VALUES=1536, MAX_DEPTH=32 };
+enum { MAX_SHEETS=16, MAX_RULES=256, MAX_VALUES=1536, MAX_DEPTH=32, CSS_BUCKETS=128 };
 enum Property {
     SIZE, ALIGN, INDENT, LEADING, WEIGHT, ITALIC, COLOR, UNDERLINE, DISPLAY, FLOAT,
     MT, MR, MB, ML, PT, PR, PB, PL, WIDTH, HEIGHT, BACK, BG_W, BG_H, BREAK, NPROP
 };
 enum { UNSET=-32768, AUTO=-32767, REL=10000 };
 typedef struct { int16_t value; uint8_t key, important; } Value;
-typedef struct { char *selector; uint16_t first, end, specificity, sheet; } Rule;
+typedef struct { char *selector; uint16_t first, end, specificity, sheet; uint8_t len; int16_t next; } Rule;
 typedef struct {
     char tag[16], classes[96], id[64];
+    uint8_t tag_len, id_len;
     CssStyle style;
     int back;
     CssDim bottom;
     bool hidden, block;
 } Element;
 typedef struct { int entry, order; char *source; } Sheet;
+typedef struct { int16_t tag[CSS_BUCKETS], cls[CSS_BUCKETS], id[CSS_BUCKETS], any; } CssIndex;
 struct Css {
     CssUrl url;
     void *context;
@@ -26,10 +28,48 @@ struct Css {
     Rule rules[MAX_RULES];
     Value values[MAX_VALUES];
     Element stack[MAX_DEPTH];
+    CssIndex index, keep_index;
     int count, rules_n, values_n, depth, overflow, order;
     int external, keep_rules, keep_values;
     CssDim pending;
 };
+
+static uint32_t hash_bytes(const char *s, size_t n, bool lower)
+{
+    uint32_t h = 2166136261u;
+    for (size_t i = 0; i < n; ++i) {
+        unsigned char ch = (unsigned char)s[i];
+        if (lower) ch = (unsigned char)ascii_lower(ch);
+        h = (h ^ ch) * 16777619u;
+    }
+    return h;
+}
+
+static void index_rule(Css *c, int idx)
+{
+    Rule *r = c->rules + idx;
+    const char *s = r->selector, *end = s + r->len, *start = end;
+    while (start > s && !ascii_space(start[-1]) && start[-1] != '>') --start;
+    const char *id_s = NULL, *cls_s = NULL, *tag_s = NULL;
+    size_t id_n = 0, cls_n = 0, tag_n = 0;
+    const char *p = start;
+    while (p < end) {
+        int tok = *p == '#' || *p == '.' ? *p++ : 0;
+        const char *b = p;
+        while (p < end && *p != '#' && *p != '.') ++p;
+        size_t n = (size_t)(p - b);
+        if (!n) break;
+        if (tok == '#' && !id_s) { id_s = b; id_n = n; }
+        else if (tok == '.' && !cls_s) { cls_s = b; cls_n = n; }
+        else if (!tok && !tag_s && !(n == 1 && *b == '*')) { tag_s = b; tag_n = n; }
+    }
+    int16_t *head = &c->index.any;
+    if (id_s) head = &c->index.id[hash_bytes(id_s, id_n, false) & (CSS_BUCKETS - 1)];
+    else if (cls_s) head = &c->index.cls[hash_bytes(cls_s, cls_n, false) & (CSS_BUCKETS - 1)];
+    else if (tag_s) head = &c->index.tag[hash_bytes(tag_s, tag_n, true) & (CSS_BUCKETS - 1)];
+    r->next = *head;
+    *head = (int16_t)idx;
+}
 
 static char *trim(char *s)
 {
@@ -197,6 +237,8 @@ Css *css_create(CssUrl resolve, void *context)
     if (c) {
         c->url=resolve;
         c->context=context;
+        memset(&c->index,-1,sizeof(c->index));
+        c->keep_index=c->index;
     }
     return c;
 }
@@ -207,6 +249,7 @@ void css_begin(Css *c)
     while (c->count>c->external) free(c->sheets[--c->count].source);
     c->rules_n=c->keep_rules;
     c->values_n=c->keep_values;
+    c->index=c->keep_index;
     c->order=c->depth=c->overflow=0;
     c->pending=(CssDim){0};
     for (int i=0;i<c->count;++i) c->sheets[i].order=0;
@@ -234,20 +277,24 @@ bool css_sheet(Css *c,int entry,char *owned,bool local)
         if (first==c->values_n) continue;
         while (*selectors && c->rules_n<MAX_RULES) {
             char *selector=split(&selectors,',');
-            if (!*selector || strlen(selector)>96 || strpbrk(selector,":+~[]()")) continue;
+            size_t slen=strlen(selector);
+            if (!slen || slen>96 || strpbrk(selector,":+~[]()")) continue;
             int weight=1;
             for (char *p=selector;*p;++p) {
                 if (*p=='#') weight+=256;
                 else if (*p=='.') weight+=16;
                 else if (ascii_alpha(*p) && (p==selector || ascii_space(p[-1]))) ++weight;
             }
-            c->rules[c->rules_n++]=(Rule){selector,first,c->values_n,weight,sheet};
+            int idx=c->rules_n++;
+            c->rules[idx]=(Rule){selector,(uint16_t)first,(uint16_t)c->values_n,(uint16_t)weight,(uint16_t)sheet,(uint8_t)slen,-1};
+            index_rule(c,idx);
         }
     }
     if (!local) {
         c->external=c->count;
         c->keep_rules=c->rules_n;
         c->keep_values=c->values_n;
+        c->keep_index=c->index;
     }
     return true;
 }
@@ -280,17 +327,17 @@ static bool compound(const Element *e,const char *s,const char *end)
         if (token=='.') {
             if (!member(e->classes,begin,n)) return false;
         } else if (token=='#') {
-            if (strlen(e->id)!=n || memcmp(e->id,begin,n)) return false;
-        } else if (!(n==1 && *begin=='*') && (strlen(e->tag)!=n || strncasecmp(e->tag,begin,n)))
+            if (e->id_len!=n || memcmp(e->id,begin,n)) return false;
+        } else if (!(n==1 && *begin=='*') && (e->tag_len!=n || strncasecmp(e->tag,begin,n)))
             return false;
     }
     return true;
 }
 
-static bool matches(const Css *c,const char *s)
+static bool matches(const Css *c,const char *s,size_t slen)
 {
     int i=c->depth-1;
-    const char *end=s+strlen(s);
+    const char *end=s+slen;
     bool direct=true;
     while (end>s) {
         const char *start=end;
@@ -350,6 +397,16 @@ static void flag(uint8_t *flags,int mask,int value)
     else *flags&=~mask;
 }
 
+static void match_bucket(const Css *c,int16_t head,int *values,int *scores)
+{
+    for (int i=head;i>=0;i=c->rules[i].next) {
+        const Rule *r=c->rules+i;
+        int order=c->sheets[r->sheet].order;
+        if (order && matches(c,r->selector,r->len))
+            cascade(c,r->first,r->end,r->specificity*8192+order*MAX_RULES+i,values,scores);
+    }
+}
+
 bool css_push(Css *c,int entry,const char *tag,const char *classes,const char *id,char *style)
 {
     if (!c) return false;
@@ -359,17 +416,26 @@ bool css_push(Css *c,int entry,const char *tag,const char *classes,const char *i
     }
     Element *parent=c->depth ? c->stack+c->depth-1 : NULL;
     Element *e=c->stack+c->depth++;
-    *e=(Element){.back=-1};
+    e->back=-1;
+    e->bottom=(CssDim){0};
     rd_copy(e->tag,sizeof(e->tag),tag);
     rd_copy(e->classes,sizeof(e->classes),classes);
     rd_copy(e->id,sizeof(e->id),id);
+    e->tag_len=(uint8_t)strlen(e->tag);
+    e->id_len=(uint8_t)strlen(e->id);
     int values[NPROP], scores[NPROP]={0};
     for (int i=0;i<NPROP;++i) values[i]=UNSET;
-    for (int i=0;i<c->rules_n;++i) {
-        const Rule *r=c->rules+i;
-        int order=c->sheets[r->sheet].order;
-        if (order && matches(c,r->selector))
-            cascade(c,r->first,r->end,r->specificity*8192+order*MAX_RULES+i,values,scores);
+    match_bucket(c,c->index.any,values,scores);
+    if (e->tag_len)
+        match_bucket(c,c->index.tag[hash_bytes(e->tag,e->tag_len,true)&(CSS_BUCKETS-1)],values,scores);
+    if (e->id_len)
+        match_bucket(c,c->index.id[hash_bytes(e->id,e->id_len,false)&(CSS_BUCKETS-1)],values,scores);
+    for (const char *cls=e->classes;*cls;) {
+        while (ascii_space(*cls)) ++cls;
+        const char *start=cls;
+        while (*cls && !ascii_space(*cls)) ++cls;
+        if (cls>start)
+            match_bucket(c,c->index.cls[hash_bytes(start,(size_t)(cls-start),false)&(CSS_BUCKETS-1)],values,scores);
     }
     if (*style) {
         int old=c->values_n;

@@ -47,19 +47,39 @@ size_t rd_encode(uint32_t cp, char out[4])
 
 void rd_copy(char *dst, size_t size, const char *src)
 {
-    size_t left = strlen(src), used = 0;
+    if (!size) return;
+    size_t used = 0, lim = size - 1;
+    while (used < lim) {
+        unsigned char ch = (unsigned char)src[used];
+        if (!ch) {
+            dst[used] = 0;
+            return;
+        }
+        if (ch >= 128) break;
+        dst[used++] = (char)ch;
+    }
+    if (used == lim) {
+        dst[used] = 0;
+        return;
+    }
+    src += used;
+    size_t left = strlen(src);
     while (left) {
         uint32_t cp;
         size_t n = rd_decode((const uint8_t *)src, left, &cp);
-        char enc[4];
-        size_t k = rd_encode(cp, enc);
-        if (used + k >= size) break;
-        memcpy(dst + used, enc, k);
-        used += k;
+        if (cp != 0xfffd) {
+            if (used + n > lim) break;
+            memcpy(dst + used, src, n);
+            used += n;
+        } else {
+            if (used + 3 > lim) break;
+            memcpy(dst + used, "\xef\xbf\xbd", 3);
+            used += 3;
+        }
         left -= n;
         src += n;
     }
-    if (size) dst[used] = 0;
+    dst[used] = 0;
 }
 
 static bool number(uint32_t c)
@@ -235,6 +255,10 @@ static int transcode(rd_book_t *b, const char *dst, Charset enc, unsigned skip)
     FILE *out = fopen(dst, "wb");
     if (!out) return RD_IO;
     uint8_t *buffer = b->window;
+    char stack_out[512];
+    char *heap_out = malloc(4096);
+    char *outbuf = heap_out ? heap_out : stack_out;
+    size_t out_cap = heap_out ? 4096 : sizeof(stack_out), out_used = 0;
     size_t len = 0;
     int result = fseek(b->file, skip, SEEK_SET) ? RD_IO : RD_OK;
     while (!result) {
@@ -248,22 +272,27 @@ static int transcode(rd_book_t *b, const char *dst, Charset enc, unsigned skip)
         while (i < len && (last || i + 4 <= len)) {
             uint32_t cp;
             i += convert(enc, buffer+i, len-i, &cp);
-            char utf[4];
-            size_t k = rd_encode(cp, utf);
+            if (out_used + 4 > out_cap) {
+                if (fwrite(outbuf, 1, out_used, out) != out_used) {
+                    result = RD_IO;
+                    break;
+                }
+                out_used = 0;
+            }
+            size_t k = rd_encode(cp, outbuf + out_used);
             if (b->index.text_bytes + k > RD_MAX_BYTES) {
                 result = RD_LIMIT;
                 break;
             }
-            if (fwrite(utf, 1, k, out) != k) {
-                result = RD_IO;
-                break;
-            }
+            out_used += k;
             b->index.text_bytes += k;
         }
         if (last) break;
         len -= i;
         memmove(buffer, buffer+i, len);
     }
+    if (!result && out_used && fwrite(outbuf, 1, out_used, out) != out_used) result = RD_IO;
+    free(heap_out);
     if (fclose(out) || ferror(b->file)) return RD_IO;
     if (result) return result;
     fclose(b->file);

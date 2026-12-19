@@ -52,6 +52,9 @@ typedef struct {
 } Covers;
 _Static_assert(sizeof(Covers)<=256*1024,"cover cache limit");
 
+enum { ICON_SLOTS=128 };
+typedef struct { uint16_t off; uint8_t len, idx; } IconSlot;
+
 struct Raster {
     Covers *covers;
     GlyphCache *cache;
@@ -64,8 +67,40 @@ struct Raster {
     const uint8_t *icons;
     const char *names;
     size_t icon_bytes;
+    IconSlot icon_map[ICON_SLOTS];
     uint8_t *pixels, frame[FRAME_BYTES];
 };
+
+static uint32_t icon_hash(const char *s, size_t n)
+{
+    uint32_t h = 2166136261u;
+    for (size_t i = 0; i < n; ++i) h = (h ^ (uint8_t)s[i]) * 16777619u;
+    return h;
+}
+
+static void index_icons(Raster *r)
+{
+    if (!r->names || !r->icons) return;
+    const char *p = r->names;
+    size_t idx = 0;
+    for (size_t i = 0; *p && i + 1152 <= r->icon_bytes && idx < 255; i += 1152, ++idx) {
+        size_t len = strcspn(p, "\n");
+        size_t off = (size_t)(p - r->names);
+        if (len && len <= 255 && off <= UINT16_MAX) {
+            uint32_t slot = icon_hash(p, len) & (ICON_SLOTS - 1);
+            for (unsigned step = 0; step < ICON_SLOTS; ++step) {
+                IconSlot *e = &r->icon_map[(slot + step) & (ICON_SLOTS - 1)];
+                if (!e->len) {
+                    *e = (IconSlot){(uint16_t)off, (uint8_t)len, (uint8_t)idx};
+                    break;
+                }
+                if (e->len == len && !memcmp(r->names + e->off, p, len)) break;
+            }
+        }
+        p += len;
+        if (*p) ++p;
+    }
+}
 
 #ifndef ESP_PLATFORM
 static void *read_asset(const char *path, size_t *length)
@@ -113,6 +148,7 @@ Raster *raster_create(void)
 #ifndef DISABLE_GLYPH_CACHE
     r->cache = calloc(1,sizeof(GlyphCache)); // Optional on memory-constrained systems.
 #endif
+    index_icons(r);
     r->pixels = r->frame;
     memset(r->pixels, 255, FRAME_BYTES);
     return r;
@@ -237,19 +273,71 @@ const uint8_t *raster_pixels(Raster *r)
     return r->pixels;
 }
 
-static int nibble(const uint8_t *src, int i)
+static inline int nibble(const uint8_t *src, int i)
 {
     return (src[i >> 1] >> ((i & 1) ? 0 : 4)) & 15;
 }
 
-static void put_pixel(Raster *r, int x, int y, int shade, int opacity)
+static inline int blend4(int bg, int fg, int opacity)
+{
+    int s = bg * (255 - opacity) + fg * opacity + 127;
+    return (s + 1 + (s >> 8)) >> 8;
+}
+
+static inline void put_nibble(uint8_t *p, bool odd, int shade, int opacity)
+{
+    if (odd) {
+        if (opacity < 255) shade = blend4(*p & 15, shade, opacity);
+        *p = (uint8_t)((*p & 240) | shade);
+    } else {
+        if (opacity < 255) shade = blend4(*p >> 4, shade, opacity);
+        *p = (uint8_t)((*p & 15) | (shade << 4));
+    }
+}
+
+static inline void put_pixel(Raster *r, int x, int y, int shade, int opacity)
 {
     if ((unsigned)x >= UI_WIDTH || (unsigned)y >= UI_HEIGHT || !opacity) return;
-    int i = y * UI_WIDTH + x;
-    if (opacity < 255)
-        shade = (nibble(r->pixels, i) * (255 - opacity) + shade * opacity + 127) / 255;
-    uint8_t *p = r->pixels + (i >> 1);
-    *p = x & 1 ? (*p & 240) | shade : (*p & 15) | (shade << 4);
+    put_nibble(r->pixels + ((y * UI_WIDTH + x) >> 1), (x & 1) != 0, shade, opacity);
+}
+
+static inline void clip_portrait(const Raster *r, int *x0, int *y0, int *x1, int *y1)
+{
+    int cx0 = 0, cy0 = 0, cx1 = UI_WIDTH, cy1 = UI_HEIGHT;
+    if (r->clip.w > 0) {
+        if (r->clip.x > cx0) cx0 = r->clip.x;
+        if (r->clip.y > cy0) cy0 = r->clip.y;
+        if (r->clip.x + r->clip.w < cx1) cx1 = r->clip.x + r->clip.w;
+        if (r->clip.y + r->clip.h < cy1) cy1 = r->clip.y + r->clip.h;
+    }
+    if (*x0 < cx0) *x0 = cx0;
+    if (*y0 < cy0) *y0 = cy0;
+    if (*x1 > cx1) *x1 = cx1;
+    if (*y1 > cy1) *y1 = cy1;
+}
+
+static inline void blend_row_portrait(uint8_t *dst_row, int px, const uint8_t *src, int n, int shade)
+{
+    uint8_t *p = dst_row + (px >> 1);
+    int i = 0;
+    if (px & 1) {
+        int a = src[0];
+        if (a) *p = (uint8_t)((*p & 240) | (a == 255 ? shade : blend4(*p & 15, shade, a)));
+        ++p;
+        i = 1;
+    }
+    for (; i + 1 < n; i += 2, ++p) {
+        int a0 = src[i], a1 = src[i + 1];
+        if (!(a0 | a1)) continue;
+        uint8_t cur = *p;
+        int hi = a0 ? (a0 == 255 ? shade : blend4(cur >> 4, shade, a0)) : (cur >> 4);
+        int lo = a1 ? (a1 == 255 ? shade : blend4(cur & 15, shade, a1)) : (cur & 15);
+        *p = (uint8_t)((hi << 4) | lo);
+    }
+    if (i < n) {
+        int a = src[i];
+        if (a) *p = (uint8_t)((*p & 15) | ((a == 255 ? shade : blend4(*p >> 4, shade, a)) << 4));
+    }
 }
 
 void raster_set_rotation(Raster *r, int quarter_turns)
@@ -296,25 +384,50 @@ static void fill_box(void *ctx, int x, int y, int w, int h, int shade)
     }
 }
 
+static const uint8_t *find_icon(const Raster *r, const char *name)
+{
+    size_t len = strlen(name);
+    if (!len || len > 255) return NULL;
+    uint32_t slot = icon_hash(name, len) & (ICON_SLOTS - 1);
+    for (unsigned step = 0; step < ICON_SLOTS; ++step) {
+        const IconSlot *e = &r->icon_map[(slot + step) & (ICON_SLOTS - 1)];
+        if (!e->len) return NULL;
+        if (e->len == len && !memcmp(r->names + e->off, name, len))
+            return r->icons + (size_t)e->idx * 1152;
+    }
+    return NULL;
+}
+
 static int draw_icon(void *ctx, int x, int y, int size, const char *name, int shade)
 {
     Raster *r = ctx;
-    const char *p = r->names;
-    if (!p || !r->icons || !name || size <= 0) return 0;
-    for (size_t i = 0; *p && i + 1152 <= r->icon_bytes; i += 1152) {
-        size_t len = strcspn(p, "\n");
-        if (len == strlen(name) && !memcmp(p, name, len)) {
-            for (int j = 0; j < size; ++j)
-                for (int k = 0; k < size; ++k) {
-                    int off = (j * 48 / size) * 48 + k * 48 / size;
-                    raster_pixel(r, x + k, y + j, shade, nibble(r->icons + i, off) * 17);
-                }
-            return 1;
+    if (!r->names || !r->icons || !name || size <= 0) return 0;
+    const uint8_t *src = find_icon(r, name);
+    if (!src) return 0;
+    if (r->rotation == 0 && size <= 256) {
+        int x0 = x, y0 = y, x1 = x + size, y1 = y + size;
+        clip_portrait(r, &x0, &y0, &x1, &y1);
+        if (x0 >= x1 || y0 >= y1) return 1;
+        uint8_t cols[256];
+        for (int k = x0 - x; k < x1 - x; ++k) cols[k] = (uint8_t)(k * 48 / size);
+        for (int ry = y0; ry < y1; ++ry) {
+            const uint8_t *srow = src + ((ry - y) * 48 / size) * 24;
+            uint8_t *drow = r->pixels + (ry * UI_WIDTH >> 1);
+            for (int px = x0, k = x0 - x; px < x1; ++px, ++k) {
+                int n = nibble(srow, cols[k]);
+                if (n) put_nibble(drow + (px >> 1), (px & 1) != 0, shade, n * 17);
+            }
         }
-        p += len;
-        if (*p) ++p;
+        return 1;
     }
-    return 0;
+    for (int j = 0; j < size; ++j) {
+        const uint8_t *srow = src + (j * 48 / size) * 24;
+        for (int k = 0; k < size; ++k) {
+            int n = nibble(srow, k * 48 / size);
+            if (n) raster_pixel(r, x + k, y + j, shade, n * 17);
+        }
+    }
+    return 1;
 }
 
 static uint32_t next_cp(const char **s)
@@ -349,7 +462,8 @@ static const uint8_t *lookup(Raster *r, Glyph *g, int *pitch)
         for (unsigned i=slot; i<slot+2; ++i) {
             Glyph *old = &cache->glyph[i];
             if (old->face == g->face && old->cp == g->cp && old->size == g->size &&
-                old->weight == g->weight && cache->cursor-old->offset <= BITMAP_BYTES) {
+                old->weight == g->weight && (!old->width || cache->cursor-old->offset <= BITMAP_BYTES)) {
+                if (!old->width) return NULL;
                 *g = *old;
                 *pitch = old->width;
                 return cache->pixels + old->offset%BITMAP_BYTES;
@@ -369,7 +483,15 @@ static const uint8_t *lookup(Raster *r, Glyph *g, int *pitch)
     if (g->weight) FT_GlyphSlot_Embolden(ft);
     if (FT_Render_Glyph(ft,FT_RENDER_MODE_NORMAL)) return NULL;
     FT_Bitmap *bm = &ft->bitmap;
-    if (bm->pixel_mode != FT_PIXEL_MODE_GRAY || !bm->width || !bm->rows) return NULL;
+    if (bm->pixel_mode != FT_PIXEL_MODE_GRAY) return NULL;
+    if (!bm->width || !bm->rows) {
+        if (cache) {
+            g->width = g->height = 0;
+            g->offset = cache->cursor;
+            cache->glyph[slot] = *g;
+        }
+        return NULL;
+    }
     g->left = ft->bitmap_left;
     g->base = (face->size->metrics.ascender + face->size->metrics.descender)/128 - ft->bitmap_top;
     g->advance = ft->advance.x/64;
@@ -409,6 +531,61 @@ static void glyph(Raster *r, FT_Face face, uint32_t cp, int x, int y, int cell, 
         if (dx>x+cell-width) dx=x+cell-width;
     }
     int shade = flags & UI_WHITE ? 15 : flags & UI_MUTED ? 5 : 0;
+    bool scaled = g.width != width;
+    if (r->rotation == 0 && (!scaled || (width <= 256 && g.width <= 256))) {
+        int x0 = left, y0 = top, x1 = right, y1 = top + g.height;
+        clip_portrait(r, &x0, &y0, &x1, &y1);
+        if (x0 >= x1 || y0 >= y1) return;
+        uint8_t map[256], tmp[256];
+        if (scaled) for (int i = 0; i < width; ++i) map[i] = (uint8_t)(i * g.width / width);
+        for (int ry = y0; ry < y1; ++ry) {
+            int j = ry - top;
+            int origin = dx + ((flags & UI_ITALIC) ? (g.height/2 - j)/5 : 0);
+            int first = origin < x0 ? x0 - origin : 0;
+            int end = origin + width > x1 ? x1 - origin : width;
+            if (first >= end) continue;
+            const uint8_t *src = data + j * pitch;
+            int n = end - first;
+            if (scaled) {
+                for (int i = 0; i < n; ++i) tmp[i] = src[map[first + i]];
+                src = tmp;
+            } else src += first;
+            blend_row_portrait(r->pixels + (ry * UI_WIDTH >> 1), origin + first, src, n, shade);
+        }
+        return;
+    }
+    if ((r->rotation == 1 || r->rotation == 3) && (!scaled || (width <= 256 && g.width <= 256))) {
+        int cx0 = left, cx1 = right, cy0 = top, cy1 = top + g.height;
+        if (r->clip.w > 0) {
+            if (r->clip.x > cx0) cx0 = r->clip.x;
+            if (r->clip.x + r->clip.w < cx1) cx1 = r->clip.x + r->clip.w;
+            if (r->clip.y > cy0) cy0 = r->clip.y;
+            if (r->clip.y + r->clip.h < cy1) cy1 = r->clip.y + r->clip.h;
+        }
+        if (cx0 < 0) cx0 = 0;
+        if (cx1 > UI_HEIGHT) cx1 = UI_HEIGHT;
+        uint8_t map[256];
+        if (scaled) for (int i = 0; i < width; ++i) map[i] = (uint8_t)(i * g.width / width);
+        int stride = r->rotation == 1 ? UI_WIDTH / 2 : -UI_WIDTH / 2;
+        for (int ry = cy0; ry < cy1; ++ry) {
+            int px = r->rotation == 1 ? UI_WIDTH - 1 - ry : ry;
+            if ((unsigned)px >= UI_WIDTH) continue;
+            int j = ry - top;
+            int origin = dx + ((flags & UI_ITALIC) ? (g.height/2 - j)/5 : 0);
+            int first = origin < cx0 ? cx0 - origin : 0;
+            int end = origin + width > cx1 ? cx1 - origin : width;
+            if (first >= end) continue;
+            const uint8_t *row = data + j * pitch;
+            int py0 = r->rotation == 1 ? origin + first : UI_HEIGHT - 1 - (origin + first);
+            uint8_t *p = r->pixels + ((py0 * UI_WIDTH + px) >> 1);
+            bool odd = (px & 1) != 0;
+            for (int i = first; i < end; ++i, p += stride) {
+                int a = row[scaled ? map[i] : i];
+                if (a) put_nibble(p, odd, shade, a);
+            }
+        }
+        return;
+    }
     for (int j=0; j<g.height; ++j) {
         int origin = dx + ((flags & UI_ITALIC) ? (g.height/2-j)/5 : 0);
         int first = origin < left ? left-origin : 0;
@@ -584,6 +761,41 @@ static void cached_cover(void *ctx,int x,int y,int w,int h,const char *path)
             t->crc!=crc || t->digest!=digest || strcmp(t->path,path)) continue;
         free(bytes);
         const uint8_t *src=c->data+t->offset%THUMB_BYTES;
+        if (r->rotation==0) {
+            int x0=x, y0=y, x1=x+w, y1=y+h;
+            clip_portrait(r,&x0,&y0,&x1,&y1);
+            if (x0>=x1 || y0>=y1) return;
+            for (int ry=y0; ry<y1; ++ry) {
+                int sidx=(ry-y)*w+(x0-x), didx=ry*UI_WIDTH+x0, count=x1-x0;
+                if (didx&1) {
+                    uint8_t *dp=r->pixels+(didx>>1);
+                    *dp=(uint8_t)((*dp&240)|nibble(src,sidx));
+                    ++sidx; ++didx; --count;
+                }
+                int pairs=count>>1;
+                uint8_t *dp=r->pixels+(didx>>1);
+                if (pairs) {
+                    if (!(sidx&1)) {
+                        memcpy(dp,src+(sidx>>1),(size_t)pairs);
+                    } else {
+                        const uint8_t *sp=src+(sidx>>1);
+                        uint8_t cur=*sp++;
+                        for (int p=0; p<pairs; ++p) {
+                            uint8_t next=*sp++;
+                            dp[p]=(uint8_t)((cur<<4)|(next>>4));
+                            cur=next;
+                        }
+                    }
+                    sidx+=pairs*2;
+                    didx+=pairs*2;
+                }
+                if (count&1) {
+                    uint8_t *ep=r->pixels+(didx>>1);
+                    *ep=(uint8_t)((*ep&15)|(nibble(src,sidx)<<4));
+                }
+            }
+            return;
+        }
         for (int j=0;j<h;++j)
             for (int k=0;k<w;++k) raster_pixel(r,x+k,y+j,nibble(src,j*w+k),255);
         return;
@@ -619,8 +831,15 @@ bool raster_pgm(Raster *r, const char *path)
     FILE *f = fopen(path, "wb");
     if (!f) return false;
     fprintf(f, "P5\n%d %d\n255\n", UI_WIDTH, UI_HEIGHT);
-    for (int i = 0; i < UI_WIDTH * UI_HEIGHT; ++i)
-        fputc(nibble(r->pixels, i) * 17, f);
+    uint8_t row[UI_WIDTH];
+    for (int y = 0; y < UI_HEIGHT; ++y) {
+        const uint8_t *src = r->pixels + y * (UI_WIDTH / 2);
+        for (int x = 0; x < UI_WIDTH / 2; ++x) {
+            row[2 * x] = (uint8_t)((src[x] >> 4) * 17);
+            row[2 * x + 1] = (uint8_t)((src[x] & 15) * 17);
+        }
+        fwrite(row, 1, UI_WIDTH, f);
+    }
     bool ok = !ferror(f);
     return fclose(f) == 0 && ok;
 }

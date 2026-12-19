@@ -1,16 +1,13 @@
 #include "app_publish.h"
 #include "app_install.h"
 #include "device.h"
+#include "fs_util.h"
 #include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
-#include <sys/stat.h>
 #include <unistd.h>
-#ifdef ESP_PLATFORM
-#define lstat stat
-#endif
 
 // UI task only. Recheck the mount and the publication target at commit.
 static Device *owner;
@@ -36,12 +33,6 @@ void app_publish_refresh(void)
         changed=false;
         if (owner->library && mounted(media)) owner->scan_requested=true;
     }
-}
-
-static bool folder(const char *path)
-{
-    struct stat st;
-    return !lstat(path,&st) && S_ISDIR(st.st_mode);
 }
 
 static bool component(const char *name)
@@ -72,7 +63,7 @@ bool app_stage(char path[RD_PATH],const char *key)
 {
     Device *d=app_publish_device();
     if (!d || !key || strspn(key,"0123456789abcdef")!=32 || key[32] ||
-        !folder(d->sources.cache)) return false;
+        !fs_is_dir(d->sources.cache)) return false;
     char name[48];
     snprintf(name,sizeof(name),"asset-%s.tmp",key);
     return path_join(path,d->sources.cache,name);
@@ -157,8 +148,8 @@ int app_publish(const char *key,int book,const char *font)
         png=magic==0x89;
     }
     if (!mounted(media) || !path_join(parent,root,font ? "fonts" : "pictures") ||
-        !path_join(dir,parent,"PicoNext") || (!folder(parent) && mkdir(parent,0755)) ||
-        (!folder(dir) && mkdir(dir,0755))) return RD_IO;
+        !path_join(dir,parent,"PicoNext") || !fs_ensure_dir(parent,0755) ||
+        !fs_ensure_dir(dir,0755)) return RD_IO;
     for (int i=0; i<256 && mounted(media); ++i) {
         char name[64];
         if (!font) snprintf(name,sizeof(name),"%016llx-%02x.%s",

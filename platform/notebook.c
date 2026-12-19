@@ -1,10 +1,10 @@
 #include "notebook.h"
+#include "fs_util.h"
 #include "../ui/view.h"
 #include <stdio.h>
 #include <strings.h>
 #include <stdlib.h>
 #include <dirent.h>
-#include <sys/stat.h>
 
 static int entry(Device *d,unsigned id,Excerpt *note,bool writing)
 {
@@ -53,12 +53,7 @@ static uint32_t big(const unsigned char *p)
 static FILE *regular(const char *path,long limit)
 {
     struct stat st;
-#ifdef ESP_PLATFORM
-    if (stat(path,&st)) return NULL;
-#else
-    if (lstat(path,&st)) return NULL;
-#endif
-    if (!S_ISREG(st.st_mode) || st.st_size<=0 || st.st_size>limit) return NULL;
+    if (fs_lstat(path,&st) || !S_ISREG(st.st_mode) || st.st_size<=0 || st.st_size>limit) return NULL;
     return fopen(path,"rb");
 }
 

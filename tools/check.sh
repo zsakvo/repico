@@ -29,7 +29,7 @@ if [ "${1:-}" = --full ]; then
     run_test runtime/tests/run.py
     run_test runtime/tests/apps.py build/sdk-card/pico-apps
     for test in sdk_launcher sdk_services sdk_imports sdk_library study device device_touch \
-        device_network device_art device_usb device_pages device_panel image cover_cache; do
+        device_network device_art device_usb device_pages device_panel image cover_cache perf_regress; do
         run_test "tests/$test.py"
     done
     run_test tools/device_preview.py --check

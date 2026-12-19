@@ -28,14 +28,25 @@ static bool punctuation(uint32_t c)
 
 // Random access within a chapter normally hits the same 16 KiB SD window.
 // Keep one page of overlap behind a refill to handle word wrap and lookbehind.
-static size_t peek(rd_book_t *b, uint32_t pos, uint32_t *cp)
+static inline size_t decode_fast(const uint8_t *p, size_t avail, uint32_t *cp)
 {
-    if (b->section) {
-        const RdChapter *c=b->chapters+b->section_id;
-        uint32_t at=pos-c->start;
-        if (at>=c->length) return 0;
-        return rd_decode(b->section+at,c->length-at,cp);
+    uint8_t b0 = p[0];
+    if (b0 < 128) {
+        *cp = b0;
+        return 1;
     }
+    if (b0 >= 0xe0 && b0 < 0xf0 && avail >= 3 && (p[1] & 192) == 128 && (p[2] & 192) == 128) {
+        uint32_t v = ((uint32_t)(b0 & 15) << 12) | ((uint32_t)(p[1] & 63) << 6) | (p[2] & 63);
+        if (v >= 0x800 && (v < 0xd800 || v > 0xdfff)) {
+            *cp = v;
+            return 3;
+        }
+    }
+    return rd_decode(p, avail, cp);
+}
+
+static size_t peek_refill(rd_book_t *b, uint32_t pos, uint32_t *cp, const uint8_t **raw)
+{
     if (pos >= b->index.text_bytes) return 0;
     uint32_t avail = b->index.text_bytes - pos;
     if (pos < b->window_start || pos + (avail > 4 ? 4 : avail) > b->window_start + b->window_length) {
@@ -58,7 +69,33 @@ static size_t peek(rd_book_t *b, uint32_t pos, uint32_t *cp)
         b->window_length = n;
     }
     uint32_t offset = pos - b->window_start;
-    return rd_decode(b->window + offset, b->window_length - offset, cp);
+    const uint8_t *p = b->window + offset;
+    *raw = p;
+    return decode_fast(p, b->window_length - offset, cp);
+}
+
+static inline size_t peek_raw(rd_book_t *b, uint32_t pos, uint32_t *cp, const uint8_t **raw)
+{
+    if (b->section) {
+        const RdChapter *c=b->chapters+b->section_id;
+        uint32_t at=pos-c->start;
+        if (at>=c->length) return 0;
+        const uint8_t *p=b->section+at;
+        *raw=p;
+        return decode_fast(p,c->length-at,cp);
+    }
+    if (pos >= b->window_start && pos + 4 <= b->window_start + b->window_length) {
+        const uint8_t *p = b->window + (pos - b->window_start);
+        *raw = p;
+        return decode_fast(p, (b->window_start + b->window_length) - pos, cp);
+    }
+    return peek_refill(b, pos, cp, raw);
+}
+
+static inline size_t peek(rd_book_t *b, uint32_t pos, uint32_t *cp)
+{
+    const uint8_t *raw;
+    return peek_raw(b, pos, cp, &raw);
 }
 
 static int bound(int n,int lo,int hi)
@@ -66,16 +103,26 @@ static int bound(int n,int lo,int hi)
     return n<lo ? lo : n>hi ? hi : n;
 }
 
-static const CssStyle *block_style(const rd_book_t *b,uint32_t pos)
+static uint32_t image_lower(const rd_book_t *b, uint32_t lo, uint32_t at)
 {
-    static const CssStyle plain={0};
-    uint32_t lo=0,hi=b->block_count;
-    while (lo<hi) {
-        uint32_t mid=lo+(hi-lo)/2;
-        if (b->blocks[mid].at<=pos) lo=mid+1;
-        else hi=mid;
+    uint32_t hi = b->index.images;
+    while (lo < hi) {
+        uint32_t mid = lo + (hi - lo) / 2;
+        if (b->images[mid].at < at) lo = mid + 1;
+        else hi = mid;
     }
-    return lo ? &b->blocks[lo-1].css : &plain;
+    return lo;
+}
+
+static uint32_t block_upper(const rd_book_t *b, uint32_t pos)
+{
+    uint32_t lo = 0, hi = b->block_count;
+    while (lo < hi) {
+        uint32_t mid = lo + (hi - lo) / 2;
+        if (b->blocks[mid].at <= pos) lo = mid + 1;
+        else hi = mid;
+    }
+    return lo;
 }
 
 static bool picture(rd_book_t *b,int index,int x,int y,int w,int h,int caption)
@@ -123,16 +170,19 @@ static int fill_page(rd_book_t *b, const RdChapter *chapter, uint32_t *offset)
     page->image2_x=page->image2_y=page->image2_w=page->image2_h=0;
     page->line_count = 0;
     b->pending_image = b->pending_image2 = -1;
-    uint32_t image=0;
-    while (image<b->index.images && b->images[image].at<chapter->start) ++image;
+    static const CssStyle plain = {0};
+    uint32_t image = image_lower(b, 0, chapter->start);
     if (image<b->index.images && b->images[image].at==chapter->start &&
         b->images[image].background==2) {
         picture(b,image++,s->margin,top,area,bottom-top,0);
         page->image_background=true;
     }
-    while (image<b->index.images && b->images[image].at<pos) ++image;
+    if (image<b->index.images && b->images[image].at<pos)
+        image = image_lower(b, image, pos);
+    uint32_t blk_next = block_upper(b, pos);
     while (pos < end && page->line_count < RD_LINES) {
-        const CssStyle *css=block_style(b,pos);
+        while (blk_next < b->block_count && b->blocks[blk_next].at <= pos) ++blk_next;
+        const CssStyle *css = blk_next ? &b->blocks[blk_next - 1].css : &plain;
         bool styled=css->scale!=0;
         bool title=first && s->large_title;
         int font=styled ? bound((s->font_px*css->scale+50)/100,14,120) : s->font_px;
@@ -225,7 +275,8 @@ static int fill_page(rd_book_t *b, const RdChapter *chapter, uint32_t *offset)
         bool wrap = false;
         while (pos < end) {
             uint32_t c;
-            size_t n = peek(b, pos, &c);
+            const uint8_t *raw;
+            size_t n = peek_raw(b, pos, &c, &raw);
             if (!n) return RD_IO;
             if (c == '\n' || c == '\r') {
                 pos += n;
@@ -236,9 +287,19 @@ static int fill_page(rd_book_t *b, const RdChapter *chapter, uint32_t *offset)
                 continue;
             }
             if (!len) line->text_start=pos-chapter->start;
-            if (blank(c)) c = ' ';
-            char bytes[4];
-            size_t count = rd_encode(c, bytes);
+            const char *src;
+            size_t count;
+            if (blank(c)) {
+                c = ' ';
+                src = " ";
+                count = 1;
+            } else if (c == 0xfffd) {
+                src = "\xef\xbf\xbd";
+                count = 3;
+            } else {
+                src = (const char *)raw;
+                count = n;
+            }
             int width = rd_advance(c, font);
             if (len && (used + width > limit || len + count >= sizeof(line->text))) {
                 if (c > ' ' && c < 128 && word && len - word < 20) {
@@ -255,7 +316,7 @@ static int fill_page(rd_book_t *b, const RdChapter *chapter, uint32_t *offset)
             at = pos;
             last = len;
             last_width = width;
-            memcpy(line->text + len, bytes, count);
+            memcpy(line->text + len, src, count);
             len += count;
             pos += n;
             used += width;

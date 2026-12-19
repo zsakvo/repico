@@ -108,6 +108,26 @@ static int bitmap_gray(const Bitmap *b, const uint8_t *row, int x)
 
 typedef enum { PHOTO, ILLUSTRATION, COVER, DARK_PAGE, LIGHT_PAGE, PROBE } ImageMode;
 
+static inline void emit_image_pixel(void *ctx, int x, int y, int pos, int gray, int shade,
+                                    int alpha, ImageMode mode, uint8_t *thumb, bool *opaque)
+{
+    if (mode==DARK_PAGE || mode==LIGHT_PAGE) {
+        if (alpha<255) {
+            int s=(255-gray)*alpha+127;
+            gray=255-((s+1+(s>>8))>>8);
+        }
+        int s=gray*8+127;
+        shade=((s+1+(s>>8))>>8)+(mode==LIGHT_PAGE ? 7 : 0);
+        alpha=255;
+    }
+    if (thumb) {
+        if (alpha!=255) *opaque=false;
+        if (pos&1) thumb[pos/2]|=(uint8_t)shade;
+        else thumb[pos/2]=(uint8_t)(shade<<4);
+    }
+    raster_pixel(ctx,x,y,shade,alpha);
+}
+
 static int draw_image(void *ctx,int x,int y,int w,int h,const char *path,ImageMode mode,
                        const uint8_t *data,int bytes,uint8_t *thumb)
 {
@@ -191,29 +211,28 @@ static int draw_image(void *ctx,int x,int y,int w,int h,const char *path,ImageMo
         goto done;
     }
     bool opaque=true;
+    int den=2*w, step=2*cw;
+    int col0=(sw-cw)/2+cw/den, rem0=cw%den, qs=step/den, rs=step%den;
     for (int line=0; line<h; ++line) {
         int j=bitmap.bottom_up ? h-1-line : line;
         int row=(sh-ch)/2+(2*j+1)*ch/(2*h);
         if (bmp && !bitmap_row(f,&bitmap,src,bitmap.bottom_up ? sh-1-row : row)) goto done;
+        if (scaled) {
+            const uint8_t *srow=src+j*w;
+            for (int i=0; i<w; ++i) {
+                int v=srow[i], shade=v>>4, alpha=(v&15)*17;
+                emit_image_pixel(ctx,x+i,y+j,j*w+i,shade*17,shade,alpha,mode,thumb,&opaque);
+            }
+            continue;
+        }
+        int col=col0, rem=rem0;
+        const uint8_t *srow=bmp ? NULL : src+row*sw*2;
         for (int i=0; i<w; ++i) {
-            int col=(sw-cw)/2+(2*i+1)*cw/(2*w);
-            int at=(row*sw+col)*2;
-            int gray=scaled ? (src[j*w+i]>>4)*17 : bmp ? bitmap_gray(&bitmap,src,col) : src[at];
+            int gray=bmp ? bitmap_gray(&bitmap,src,col) : srow[col*2];
             if (gray<0) goto done;
-            int shade=(gray+8)/17, alpha=scaled ? (src[j*w+i]&15)*17 : bmp ? 255 : src[at+1];
-            if (mode==DARK_PAGE || mode==LIGHT_PAGE) {
-                // Composite art on white before reserving contrast for foreground text.
-                if (alpha<255) gray=255-((255-gray)*alpha+127)/255;
-                shade=(gray*8+127)/255+(mode==LIGHT_PAGE ? 7 : 0);
-                alpha=255;
-            }
-            if (thumb) {
-                int pos=j*w+i;
-                if (alpha!=255) opaque=false;
-                if (pos&1) thumb[pos/2]|=shade;
-                else thumb[pos/2]=shade<<4;
-            }
-            raster_pixel(ctx,x+i,y+j,shade,alpha);
+            int shade=((gray+8)*241)>>12, alpha=bmp ? 255 : srow[col*2+1];
+            col+=qs; rem+=rs; if (rem>=den) { rem-=den; ++col; }
+            emit_image_pixel(ctx,x+i,y+j,j*w+i,gray,shade,alpha,mode,thumb,&opaque);
         }
     }
     valid=thumb && !opaque ? -1 : 1;

@@ -2,6 +2,7 @@
 #define _GNU_SOURCE
 #endif
 #include "app_install.h"
+#include "fs_util.h"
 #include "vendor/miniz.h"
 #include <dirent.h>
 #include <errno.h>
@@ -10,11 +11,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
-#include <sys/stat.h>
 #include <unistd.h>
-#ifdef ESP_PLATFORM
-#define lstat stat
-#endif
 #include "manifest.h"
 
 enum { MAX_APPS=32, MAX_BYTES=768*1024 };
@@ -96,22 +93,10 @@ static int parse(App *apps,const uint8_t *p,size_t n)
     return n ? 0 : count;
 }
 
-static bool absent(const char *path)
-{
-    struct stat st;
-    return lstat(path,&st) && errno==ENOENT;
-}
-
-static bool directory(const char *path)
-{
-    struct stat st;
-    return !lstat(path,&st) && S_ISDIR(st.st_mode);
-}
-
 static bool matches(const Mount *m, const char *path, const uint8_t *data, size_t n)
 {
     struct stat st;
-    if (lstat(path,&st) || !S_ISREG(st.st_mode) || st.st_size!=(off_t)n) return false;
+    if (fs_lstat(path,&st) || !S_ISREG(st.st_mode) || st.st_size!=(off_t)n) return false;
     int fd=open(path,O_RDONLY);
     if (fd<0) return false;
     uint8_t buf[1024];
@@ -131,7 +116,7 @@ bool app_move(const char *src, const char *dst)
     return !rename(src,dst);
 #elif defined(__EMSCRIPTEN__)
     // Only the emulator worker can mutate this virtual filesystem.
-    return absent(dst) && !rename(src,dst);
+    return fs_is_absent(dst) && !rename(src,dst);
 #elif defined(__APPLE__)
     return !renamex_np(src,dst,RENAME_EXCL);
 #else
@@ -164,7 +149,7 @@ static bool put(const Mount *m, const char *dir, const char *dst, const uint8_t 
     if (close(fd)) ok=false;
     if (!active(m)) return false;
     ok=ok && matches(m,temp,data,n) && active(m);
-    if (ok && active(m) && absent(dst) && app_move(temp,dst)) return true;
+    if (ok && active(m) && fs_is_absent(dst) && app_move(temp,dst)) return true;
     if (active(m)) unlink(temp);
     return false;
 }
@@ -188,9 +173,9 @@ static int install_one(Catalog *catalog, const Mount *m, const char *apps, const
     char dir[RD_PATH], meta[RD_PATH], js[RD_PATH];
     if (!path_join(dir,apps,a->id) || !path_join(meta,dir,"manifest.json") ||
         !path_join(js,dir,"main.js") || strlen(meta)>=RD_PATH-32) return RD_RANGE;
-    bool existed=directory(dir);
-    if (!existed && (!absent(dir) || mkdir(dir,0755))) return RD_IO;
-    bool have_meta=!absent(meta), have_js=!absent(js);
+    bool existed=fs_is_dir(dir);
+    if (!existed && (!fs_is_absent(dir) || mkdir(dir,0755))) return RD_IO;
+    bool have_meta=!fs_is_absent(meta), have_js=!fs_is_absent(js);
     if (have_meta && have_js) {
         struct stat st;
         if (lstat(meta,&st) || !S_ISREG(st.st_mode) || lstat(js,&st) || !S_ISREG(st.st_mode)) return RD_END;
@@ -213,7 +198,7 @@ int app_install(Catalog *catalog, const char *sd, const uint8_t *packed, size_t 
 {
     *stats=(AppStats){0};
     Mount mount={present,context};
-    if (!catalog || !sd || !*sd || !active(&mount) || !directory(sd)) return RD_RANGE;
+    if (!catalog || !sd || !*sd || !active(&mount) || !fs_is_dir(sd)) return RD_RANGE;
     size_t n;
     uint8_t *data=unpack(packed,size,&n);
     if (!data) return RD_FORMAT;
@@ -224,7 +209,7 @@ int app_install(Catalog *catalog, const char *sd, const uint8_t *packed, size_t 
     int status=count ? RD_OK : RD_FORMAT;
     char path[RD_PATH];
     if (count && (!path_join(path,sd,"pico-apps") || !active(&mount) ||
-        (!directory(path) && (!absent(path) || mkdir(path,0755))))) status=RD_IO;
+        (!fs_is_dir(path) && (!fs_is_absent(path) || mkdir(path,0755))))) status=RD_IO;
     if (status) count=0;
     for (int i=0; i<count; ++i) {
         if (!active(&mount)) {

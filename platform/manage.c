@@ -1,4 +1,5 @@
 #include "device.h"
+#include "fs_util.h"
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -6,11 +7,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
-#include <sys/stat.h>
 #include <unistd.h>
-#ifdef ESP_PLATFORM
-#define lstat stat
-#endif
 
 typedef struct FileJob {
     int in, out, cursor, limit, succeeded, skipped, target;
@@ -40,9 +37,7 @@ static bool valid_name(const char *name)
 
 static bool directory(const char *path, bool create)
 {
-    struct stat st;
-    if (create && mkdir(path,0755) && errno!=EEXIST) return false;
-    return !lstat(path,&st) && S_ISDIR(st.st_mode);
+    return create ? fs_ensure_dir(path,0755) : fs_is_dir(path);
 }
 
 // Only public folders from the current catalog are addressable. Check each
