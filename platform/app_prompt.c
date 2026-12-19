@@ -6,12 +6,13 @@
 #include <stdlib.h>
 #include <string.h>
 
-// Permissions are granted to one invocation. Removing the card or going to
-// sleep also dismisses the prompt. No identity is inferred from the name.
+// The short ID hash only selects a host storage slot. Authority comes from
+// matching all 32 bytes of the manifest + source digest, then rechecking at open.
 struct AppPrompt {
     Manifest app;
     unsigned selected, page;
-    bool displayed;
+    bool displayed, remembered;
+    char key[15];
 };
 
 enum { FIRST=314, ROW=54, ACTION_Y=1090 };
@@ -31,7 +32,24 @@ void app_prompt_close(Device *d)
     manifest_revoke();
 }
 
-int app_launch(Device *d,const char *path)
+static void grant_key(struct AppPrompt *p)
+{
+    uint64_t h=14695981039346656037ULL;
+    for (const unsigned char *s=(const unsigned char *)p->app.id;*s;s++)
+        h=(h^*s)*1099511628211ULL;
+    snprintf(p->key,sizeof p->key,"%014llx",(unsigned long long)(h&0xffffffffffffffULL));
+}
+
+static int approved_open(Device *d,struct AppPrompt *p,const char *path)
+{
+    int err=manifest_grant(&p->app,p->selected);
+    if (!err) err=script_open(&d->script,path);
+    manifest_revoke(); // also clear an unconsumed ticket after a file or allocation error
+    if (err) device_notice(d,err==RD_CANCEL ? "应用已改变，请重新确认" : "无法启动应用，请检查应用包");
+    return err;
+}
+
+int app_launch(Device *d,const char *path,bool review)
 {
     if (d->script || d->prompt) return RD_RANGE;
     struct AppPrompt *p=calloc(1,sizeof(*p));
@@ -40,9 +58,27 @@ int app_launch(Device *d,const char *path)
     if (!err && (p->app.required & ~SDK_AVAILABLE)) err=SCRIPT_UNAVAILABLE;
     if (err || !(p->app.permissions & SDK_AVAILABLE)) {
         free(p);
+        if (!err && review) {
+            device_notice(d,"此应用无需授权");
+            return RD_OK;
+        }
         return err ? err : script_open(&d->script,path);
     }
     p->selected=p->app.required;
+    grant_key(p);
+    AppGrant record;
+    if (d->grant_store && d->grant_store(GRANT_READ,p->key,&record) &&
+        !memcmp(record.digest,p->app.digest,sizeof record.digest) &&
+        !(record.bits & ~(p->app.permissions & SDK_AVAILABLE)) &&
+        !(p->app.required & ~record.bits)) {
+        p->selected=record.bits;
+        p->remembered=true;
+        if (!review) {
+            err=approved_open(d,p,path);
+            free(p);
+            return err;
+        }
+    }
     d->prompt=p;
     d->dirty=true;
     return RD_OK;
@@ -82,6 +118,8 @@ int app_prompt_event(Device *d,SharedEvent e)
     if (e.y<ACTION_Y || e.y>=ACTION_Y+72 || (e.x>=330 && e.x<354)) return RD_OK;
     d->dirty=true;
     if (e.x<330) {
+        if (p->remembered)
+            device_notice(d,d->grant_store(GRANT_DELETE,p->key,NULL) ? "已撤销授权" : "撤销失败，请重试");
         app_prompt_close(d);
         return RD_OK;
     }
@@ -93,10 +131,18 @@ int app_prompt_event(Device *d,SharedEvent e)
     char path[RD_PATH];
     strcpy(path,p->app.dir);
     strcat(path,"/manifest.json");
-    int err=manifest_grant(&p->app,p->selected);
-    if (!err) err=script_open(&d->script,path);
+    AppGrant record={.bits=p->selected};
+    memcpy(record.digest,p->app.digest,sizeof record.digest);
+    // Do not leave stale, broader rights in place if saving a narrower choice fails.
+    if (p->remembered && !d->grant_store(GRANT_WRITE,p->key,&record)) {
+        device_notice(d,"权限未更新，请重试");
+        app_prompt_close(d);
+        return RD_IO;
+    }
+    int err=approved_open(d,p,path);
+    if (!err && !p->remembered && (!d->grant_store || !d->grant_store(GRANT_WRITE,p->key,&record)))
+        device_notice(d,"授权未保存，下次需重新确认");
     app_prompt_close(d);
-    if (err) device_notice(d,err==RD_CANCEL ? "应用已改变，请重新确认" : "无法启动应用，请检查应用包");
     return err;
 }
 
@@ -151,8 +197,8 @@ void app_prompt_draw(Device *d,const UiCanvas *c)
             line+=origin_line(&v,line,m->origins[first+i]+8);
     }
     icon(&v,55,1040,26,"info");
-    label(&v,84,1028,560,24,M,"发布者未验证，授权仅本次有效");
-    ui_pill(c,40,ACTION_Y,290,72,"取消",false);
-    ui_pill(c,354,ACTION_Y,290,72,last_page(p) ? "确认启动" : "下一页",true);
+    label(&v,84,1028,560,24,M,"仅信任已知来源，长按应用可管理授权");
+    ui_pill(c,40,ACTION_Y,290,72,p->remembered ? "撤销授权" : "取消",false);
+    ui_pill(c,354,ACTION_Y,290,72,last_page(p) ? "授权并启动" : "下一页",true);
 }
 void app_prompt_shown(Device *d) { d->prompt->displayed=true; }

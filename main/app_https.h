@@ -17,7 +17,8 @@ typedef struct {
     const char *body,*referer;
     const AppAccount *account;
     AppLogin *login;
-    bool json,field,propfind;
+    const char *field; // quoted ASCII key borrowed until release
+    bool json,propfind;
 } AppRequest;
 int app_https_request(const Manifest *manifest,const char *url,const char *output,const AppRequest *options);
 int app_https_start(const Manifest *manifest, const char *url, const char *output);

@@ -1,4 +1,5 @@
 #include "services.h"
+#include "fs_util.h"
 #include "../ui/view.h"
 #include "../ui/pills.h"
 #ifdef ESP_PLATFORM
@@ -23,7 +24,6 @@
 #include <unistd.h>
 #ifdef ESP_PLATFORM
 #include "esp_random.h"
-#define lstat stat
 #elif defined(__EMSCRIPTEN__)
 #include "../web/crypto.h"
 #elif defined(__linux__)
@@ -99,11 +99,7 @@ static Device *device(const Service *s)
 
 static bool regular(const char *path,struct stat *st)
 {
-    if (lstat(path,st) || !S_ISREG(st->st_mode)) return false;
-#ifndef ESP_PLATFORM
-    if (st->st_nlink!=1) return false;
-#endif
-    return st->st_size>0;
+    return fs_is_reg_single(path,st) && st->st_size>0;
 }
 
 static bool unchanged(const char *path,const struct stat *stamp)
@@ -156,8 +152,10 @@ bool service_networked(const Service *s)
 
 bool service_downloading_book(const Service *s)
 {
-    return s && s->authorized && s->method==REQUEST && s->response==STREAM &&
-        (s->manifest.permissions&SDK_BOOK_IMPORT);
+    if (!s || !(s->manifest.permissions&SDK_BOOK_IMPORT)) return false;
+    if (s->method==IMPORT_APPEND || s->method==IMPORT_COMMIT) return true;
+    return s->authorized && s->method==REQUEST &&
+        (s->response==STREAM || (s->imports && (s->response==TEXT || s->response==FIELD)));
 }
 
 bool service_take_wifi(Service *s)
@@ -307,7 +305,7 @@ static const char *request(Service *s,const cJSON *options)
             !strcmp(key_name,s->account.cookies.id_name)) return "DENIED";
         snprintf(s->field_name,sizeof(s->field_name),"\"%s\"",key_name);
         s->response=FIELD;
-        req.field=true;
+        req.field=s->field_name;
     } else if (!strcmp(response,"text")) s->response=TEXT;
     else if (!strcmp(response,"stream")) {
         if (!device(s)) return "MEDIA_GONE";
@@ -365,10 +363,21 @@ static const char *account_task(Service *s,Method op,const char *method,cJSON *a
             if (!origin || strcmp(origin,s->account.origin)) return "DENIED";
         }
         if (op==IMPORT_APPEND) {
-            const char *content=string(field(cJSON_GetArrayItem(args,1),"content"));
-            Asset *a=lookup(s,content,false);
-            if (!a || !matches(s,a->owner)) return "STALE";
-            s->current=a;
+            const cJSON *chapter=cJSON_GetArrayItem(args,1);
+            const cJSON *content_item=field(chapter,"content");
+            const cJSON *text_item=field(chapter,"text");
+            if (content_item && text_item) return "INVALID";
+            if (text_item) {
+                const char *text=string(text_item);
+                if (!text || !*text) return "INVALID";
+                if (app_account_sensitive(&s->account,text)) return "DENIED";
+                s->current=NULL;
+            } else {
+                const char *content=string(content_item);
+                Asset *a=lookup(s,content,false);
+                if (!a || !matches(s,a->owner)) return "STALE";
+                s->current=a;
+            }
         }
     }
     s->args=args;
@@ -637,7 +646,8 @@ const char *service_submit(Service *s,const char *method,const char *json,int id
     // Consent comes from native picker/confirmation screens even for onStart.
     (void)user_action;
     if (!s || s->method) return "BUSY";
-    if (!json || strlen(json)>64*1024) return "LIMIT";
+    size_t max_json=!strcmp(method,"imports.append") ? WEB_SESSION_LIMIT : 64*1024;
+    if (!json || strlen(json)>max_json) return "LIMIT";
     cJSON *args=parse(json);
     if (!args) return "INVALID";
     // Guarantee room for a terminal error even under memory pressure.
@@ -809,7 +819,7 @@ static cJSON *download(Service *s,const uint8_t *data,size_t length)
         if (!s->error && s->authorized) stream_status(s,path,length);
         return s->error ? NULL : cJSON_CreateString(a->stream);
     }
-    size_t limit=s->authorized && (s->response==JSON || s->response==FIELD)
+    size_t limit=s->authorized && s->response!=AUTH
         ? WEB_SESSION_LIMIT : s->response==TEXT ? WEB_TEXT_LIMIT : WEB_JSON_LIMIT;
     if (length>limit) {
         s->error="LIMIT";
@@ -824,7 +834,7 @@ static cJSON *download(Service *s,const uint8_t *data,size_t length)
         }
         i+=n;
     }
-    const char *text=data ? (const char *)data : "";
+    const char *text=data && length ? (const char *)data : "";
     if (s->response==AUTH) return login_reply(s,text);
     if (s->response==FIELD) return extract_field(s,text);
     if (s->response==TEXT && strstr(text,"\\u")) {

@@ -17,12 +17,13 @@
 #include "vendor/mquickjs.h"
 #ifdef ESP_PLATFORM
 #include "esp_heap_caps.h"
+#include "esp_log.h"
 #include "esp_timer.h"
 #endif
 
 enum {
-    SOURCE_LIMIT = 192*1024, STORE_LIMIT = 64*1024,
-    CALLBACK_MS = 400, START_MS = 2000
+    SOURCE_LIMIT = 192*1024, STORE_LIMIT = 64*1024, APPEND_LIMIT = 768*1024,
+    CALLBACK_MS = 400, START_MS = 2000, TASK_BASE_MS = 1500, TASK_MAX_MS = 4000
 };
 
 typedef enum { START, RENDER, STOP, BACK, ACTION, TASK, SWIPE } Callback;
@@ -232,7 +233,7 @@ static JSValue add_node(JSContext *ctx, View *view, int argc, JSValue *argv)
         a[i]=JS_VALUE_GET_INT(argv[i]);
     }
     UiDirty b={a[1],a[2],a[3],a[4]};
-    if (a[0]<TITLE || a[0]>SECTION_TITLE || a[0]==RESERVED || b.x<0 || b.y<0 || b.w<50 || b.h<50 ||
+    if (a[0]<TITLE || a[0]>FRONTISPIECE || a[0]==RESERVED || b.x<0 || b.y<0 || b.w<50 || b.h<50 ||
         b.x>UI_WIDTH-b.w || b.y>UI_HEIGHT-b.h)
         return JS_ThrowRangeError(ctx,"page limit");
     // The status and navigation strip belongs to the device. Only the
@@ -319,7 +320,9 @@ static JSValue js_binding(JSContext *ctx, JSValue *self, int argc, JSValue *args
     JSCStringBuf buf;
     const char *data=JS_ToCStringLen(ctx,&len,args[0],&buf);
     if (!data || memchr(data,0,len)) return JS_NewString(ctx,"INVALID");
-    if (len>STORE_LIMIT) return JS_NewString(ctx,"LIMIT");
+    size_t max_len=bindings[index].method && !strcmp(bindings[index].method,"imports.append")
+        ? APPEND_LIMIT : STORE_LIMIT;
+    if (len>max_len) return JS_NewString(ctx,"LIMIT");
     if (index==WRITE) {
         if (save_storage(s,data,len)) return JS_UNDEFINED;
         return JS_NewString(ctx,errno==ENOSPC ? "NO_SPACE" : "IO");
@@ -350,11 +353,22 @@ static int result(Script *s, JSValue value, const char *where)
 {
     if (!s->expired && !JS_IsException(value)) return RD_OK;
     s->fault=true;
-    if (s->expired) return RD_LIMIT;
+    if (s->expired) {
+#ifdef ESP_PLATFORM
+        ESP_LOGW("script","timeout in %.20s (phase=%d)",where,(int)s->phase);
+#else
+        fprintf(stderr,"script %.20s: timeout (phase=%d)\n",where,(int)s->phase);
+#endif
+        return RD_LIMIT;
+    }
     JSValue err=JS_GetException(s->ctx);
     JSCStringBuf buf;
     const char *msg=JS_ToCString(s->ctx,err,&buf);
+#ifdef ESP_PLATFORM
+    if (msg) ESP_LOGW("script","%.20s: %.180s",where,msg);
+#else
     if (msg) fprintf(stderr,"script %.20s: %.180s\n",where,msg);
+#endif
     return RD_FORMAT;
 }
 
@@ -400,7 +414,11 @@ static int invoke(Script *s, Callback phase, const char *payload)
     if (s->fault) return RD_FORMAT;
     JSContext *ctx=s->ctx;
     s->phase=phase;
-    s->deadline=monotonic_ms()+CALLBACK_MS;
+    // Async task completions (large shards, directory JSON, stepped decoding)
+    // get a higher ceiling than interactive UI callbacks, while staying under WDT.
+    size_t budget=phase==TASK ? TASK_BASE_MS + (payload ? strlen(payload)/16 : 0) : CALLBACK_MS;
+    if (budget>TASK_MAX_MS) budget=TASK_MAX_MS;
+    s->deadline=monotonic_ms()+(int64_t)budget;
     if (JS_StackCheck(ctx,4)) return RD_MEMORY;
     JSValue arg=JS_UNDEFINED;
     if (phase==START) {

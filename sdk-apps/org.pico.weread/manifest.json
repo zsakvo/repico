@@ -1,7 +1,7 @@
 {
   "id": "org.pico.weread",
   "name": "微信读书",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "sdk": 1,
   "icon": "weread",
   "detail": "扫码登录，下载授权图书",

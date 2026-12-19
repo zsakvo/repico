@@ -2,6 +2,7 @@
 // production implementations against a throwaway volume.
 #include "services.h"
 #include "app_https.h"
+#include "app_field.h"
 #include "app_publish.h"
 #include "device.h"
 #include "cJSON.h"
@@ -149,8 +150,35 @@ static void login(const char *handle,bool expected)
     cJSON_Delete(value);
 }
 
+static void field_windows(void)
+{
+    static const char key[]="\"pageIndex\"", pair[]="\"pageIndex\" : \"A02\"";
+    static uint8_t page[1024*1024],window[FIELD_WINDOW+1];
+    memset(page,' ',sizeof(page));
+    // Slide both the key and its value through the last retained byte.
+    for (size_t split=0;split<sizeof(pair);split++) {
+        size_t pos=54*FIELD_WINDOW-split,used=0;
+        memcpy(page+pos,pair,sizeof(pair)-1);
+        for (size_t i=0;i<sizeof(page);) {
+            size_t n=(i+split)%8192+1;
+            if (n>sizeof(page)-i) n=sizeof(page)-i;
+            assert(field_feed(window,&used,key,page+i,n));
+            assert(used<=FIELD_WINDOW && window[used]==0);
+            i+=n;
+        }
+        assert(strstr((char *)window,pair));
+        memset(page+pos,' ',sizeof(pair)-1);
+    }
+    size_t used=0;
+    static const uint8_t error[]="{\"errCode\":-2012}";
+    assert(field_feed(window,&used,key,error,sizeof(error)-1));
+    assert(!strcmp((char *)window,(char *)error));
+    assert(!field_feed(window,&used,key,error,sizeof(error)));
+}
+
 static void accounts(void)
 {
+    field_windows();
     Manifest m={.origin_count=2,.origins={"https://test.example","https://unrelated.example"},
         .permissions=SDK_NETWORK|SDK_ACCOUNT|SDK_BOOK_IMPORT,.id="org.example.sample"};
     char handle[33],old[33],args[512];
@@ -195,11 +223,36 @@ static void accounts(void)
     result("DENIED");
     snprintf(args,sizeof(args),"[{\"url\":\"https://test.example/page\",\"account\":\"%s\","
         "\"response\":\"field\",\"field\":\"pageIndex\"}]",handle);
+    body="";
+    submit("net.request",args);
+    result("INVALID");
     body="<html>{\"pageIndex\":\"A02\",\"accessToken\":\"test-secret\"}</html>";
     submit("net.request",args);
     cJSON *v=result(NULL);
     assert(!strcmp(v->valuestring,"A02"));
     cJSON_Delete(v);
+    // Authenticated text responses and direct text chapter appends reject credential leaks.
+    snprintf(args,sizeof(args),"[{\"url\":\"https://test.example/shard\",\"account\":\"%s\",\"response\":\"text\"}]",handle);
+    body="shard-body-utf8";
+    submit("net.request",args);
+    v=result(NULL);
+    assert(!strcmp(v->valuestring,"shard-body-utf8"));
+    cJSON_Delete(v);
+    snprintf(args,sizeof(args),"[{\"account\":\"%s\",\"origin\":\"https://test.example\","
+        "\"workId\":\"w1\",\"revision\":\"r1\",\"title\":\"测试\",\"count\":1,\"format\":\"txt\"}]",handle);
+    submit("imports.begin",args);
+    v=result(NULL);
+    char tx[33];
+    strcpy(tx,field(v,"tx")->valuestring);
+    cJSON_Delete(v);
+    snprintf(args,sizeof(args),"[\"%s\",{\"index\":0,\"uid\":\"1\",\"title\":\"第1章\",\"text\":\"leak test-secret\"}]",tx);
+    assert(!strcmp(service_submit(session,"imports.append",args,1,true),"DENIED"));
+    snprintf(args,sizeof(args),"[\"%s\",{\"index\":0,\"uid\":\"1\",\"title\":\"第1章\",\"text\":\"正文\"}]",tx);
+    submit("imports.append",args);
+    cJSON_Delete(result(NULL));
+    snprintf(args,sizeof(args),"[\"%s\"]",tx);
+    submit("imports.commit",args);
+    cJSON_Delete(result(NULL));
     snprintf(args,sizeof(args),"[\"%s\"]",handle);
     submit("accounts.clear",args);
     cJSON_Delete(result(NULL));

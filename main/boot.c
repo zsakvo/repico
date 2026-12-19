@@ -1,10 +1,12 @@
 #include "board.h"
+#include "cJSON.h"
 #include "app_install.h"
 #include "app_publish.h"
 #include "device.h"
 #include "esp_log.h"
 #include "esp_heap_caps.h"
 #include "esp_system.h"
+#include "nvs.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
@@ -19,6 +21,22 @@ void board_enable_transfer(Device *d);
 void board_enable_network(Device *d);
 bool board_welcome(bool complete);
 int board_font_download(int command, int *progress);
+static bool store_grant(GrantOp op,const char *key,AppGrant *record)
+{
+    nvs_handle_t h;
+    if (nvs_open("pn_grants",op==GRANT_READ ? NVS_READONLY : NVS_READWRITE,&h)!=ESP_OK)
+        return false;
+    size_t size=sizeof(*record);
+    esp_err_t err;
+    if (op==GRANT_READ) err=nvs_get_blob(h,key,record,&size);
+    else {
+        err=op==GRANT_DELETE ? nvs_erase_key(h,key) : nvs_set_blob(h,key,record,size);
+        if (err==ESP_OK) err=nvs_commit(h);
+    }
+    nvs_close(h);
+    return err==ESP_OK && size==sizeof(*record);
+}
+
 static Board board;
 static QueueHandle_t catalogs;
 static TaskHandle_t worker;
@@ -229,8 +247,17 @@ static bool usb_finish(Device *d, UsbResult result)
 }
 #endif
 
+// Large API responses contain thousands of small allocations. Keep them out
+// of the internal heap shared by the radio, task stacks and DMA.
+static void *json_alloc(size_t size)
+{
+    return heap_caps_malloc(size,MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+}
+
 void app_main(void)
 {
+    cJSON_Hooks hooks={.malloc_fn=json_alloc,.free_fn=free};
+    cJSON_InitHooks(&hooks);
 
     if (!board_init(&board)) {
         ESP_LOGE("pico","Board initialization or panel calibration invalid. Display disabled.");
@@ -245,6 +272,7 @@ void app_main(void)
     board_credential(&d->lock);
     board_enable_transfer(d);
     board_enable_network(d);
+    d->grant_store = store_grant;
     d->pager_action = pager_action;
     d->pager_pause = pager_pause;
     d->pager_poll = pager_poll;

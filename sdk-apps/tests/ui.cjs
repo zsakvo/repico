@@ -14,7 +14,7 @@ function layout(page) {
     for (const node of page.children) {
         check(node);
         switch (node.kind) {
-        case "text": height += node.height || 56; break;
+        case "text": height += node.style === "frontispiece" ? 444 : node.height || 56; break;
         case "button": height += page.layout === "list" && !node.primary ? 96 : 76; break;
         case "tabs": height += 72; break;
         case "qr": height += 400; break;

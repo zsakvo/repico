@@ -10,6 +10,26 @@
 #include <unistd.h>
 
 extern unsigned requests;
+// Device-backed test store survives host Device recreation, never touches the card.
+static struct {char key[15];AppGrant grant;} saved[16];
+static unsigned writes;
+static bool grants(GrantOp op,const char *key,AppGrant *record)
+{
+    int free_slot=-1;
+    for (int i=0;i<16;i++) {
+        if (!saved[i].key[0]) free_slot=i;
+        if (strcmp(saved[i].key,key)) continue;
+        if (op==GRANT_READ) *record=saved[i].grant;
+        else if (op==GRANT_DELETE) saved[i].key[0]=0;
+        else {saved[i].grant=*record;writes++;}
+        return true;
+    }
+    if (op!=GRANT_WRITE || free_slot<0) return false;
+    strcpy(saved[free_slot].key,key);
+    saved[free_slot].grant=*record;
+    writes++;
+    return true;
+}
 static bool present(void *ctx,const uint8_t *pixels,UiDirty region,bool full)
 {
     return pixels && region.w && region.h;
@@ -154,6 +174,7 @@ int main(int argc,char **argv)
     assert(argc==3);
     Device *d=device_create(present,NULL);
     assert(d && sources_init(&d->sources,argv[1],NULL));
+    d->grant_store=grants;
     Catalog *c=catalog_scan(&d->sources);
     assert(c && c->count==1 && c->apps==1 && c->skipped_apps>=3);
     FILE *f=fopen("main/apps.bin","rb");
@@ -191,12 +212,17 @@ int main(int argc,char **argv)
     launch(d,third);
     assert(!tap(d,519,1100) && d->prompt && !d->script);
     tick(d);
+    assert(!writes);
     snapshot(d,"next");
     assert(!tap(d,122,1100) && !d->prompt && !d->script && !requests);
     for (int i=0;i<d->model.app_count;i++) {
         if (i==bundled || i==third) continue;
         launch(d,i);
-        if (d->prompt) consent(d);
+        if (d->prompt) {
+            tick(d);
+            if (i==find(d,"org.pico.weread")) snapshot(d,"permission");
+            consent(d);
+        }
         tick(d);
         assert(d->script);
         const char *path=d->model.apps[i].path;
@@ -247,10 +273,11 @@ int main(int argc,char **argv)
     cover(d,third,true);
     extern unsigned auth_polls,shelves,downloads;
     int wr=find(d,"org.pico.weread");
+    unsigned confirmed=writes;
     launch(d,wr);
+    assert(!d->prompt && d->script && confirmed==writes);
     tick(d);
-    snapshot(d,"permission");
-    consent(d);
+    tick(d);
     assert(!tap(d,140,1120));
     tick(d);
     tick(d);
@@ -260,7 +287,8 @@ int main(int argc,char **argv)
     assert(auth_polls==1 && shelves==1 && d->script);
     device_event(d,(SharedEvent){.type=EV_HOME});
     launch(d,wr);
-    consent(d);
+    assert(!d->prompt && d->script && confirmed==writes);
+    tick(d);
     for (int j=0;j<3;j++) tick(d);
     assert(auth_polls==1 && shelves==2 && d->script);
     snapshot(d,"shelf");
@@ -269,29 +297,58 @@ int main(int argc,char **argv)
     snapshot(d,"account");
     assert(!device_event(d,(SharedEvent){.type=EV_BACK}));
     tick(d);
-    assert(!tap(d,490,210));
-    for (int j=0;j<9;j++) tick(d);
+    assert(!tap(d,555,210));
+    tick(d);
+    snapshot(d,"shelf-loading");
+    for (int j=1;j<9;j++) tick(d);
     assert(d->script);
     snapshot(d,"shelf-grid");
-    assert(!tap(d,150,210));
+    assert(!tap(d,414,210));
     tick(d);
     assert(!tap(d,150,292));
     tick(d);
     snapshot(d,"chapters");
     assert(!tap(d,490,1120));
-    for (int j=0;j<7;j++) tick(d);
-    assert(downloads==1 && d->script);
+    for (int j=0;j<16;j++) tick(d);
+    assert(downloads==7 && d->script);
     snapshot(d,"downloaded");
     device_event(d,(SharedEvent){.type=EV_HOME});
-    puts("account session survived exit, authenticated shelf and EPUB download executed");
+    puts("account session survived exit, authenticated shelf and chapter TXT download executed");
+    // A review can be dismissed without revoking. Revocation must force a new prompt.
+    SharedAction review={.type=ACT_APP,.index=wr,.value=1};
+    assert(!device_action(d,review) && d->prompt && !d->script);
+    assert(!device_event(d,(SharedEvent){.type=EV_BACK}));
+    assert(!device_action(d,review) && d->prompt);
+    tick(d);
+    assert(!tap(d,100,1120) && !d->prompt && !d->script);
+    launch(d,wr);
+    assert(d->prompt && !d->script);
+    assert(!device_event(d,(SharedEvent){.type=EV_BACK}));
     modify(c->app[bundled].path);
+    launch(d,bundled);
+    assert(d->prompt && !d->script);
+    assert(!device_event(d,(SharedEvent){.type=EV_BACK}));
     assert(!app_install(c,argv[1],data,n,mounted,d,&stats) && stats.existing==10);
     interrupt_install(argv[2],data,n);
     free(data);
+    // Required and optional choices must not be widened on a cached launch.
+    assert(!manifest_prepare(path,&m));
+    bool matched=false;
+    for (int i=0;i<16;i++) if (saved[i].key[0] && !memcmp(saved[i].grant.digest,m.digest,32)) {
+        assert(saved[i].grant.bits==m.required && m.permissions!=m.required);
+        matched=true;
+    }
+    assert(matched);
     launch(d,third);
+    assert(!d->prompt && d->script);
+    assert(!device_event(d,(SharedEvent){.type=EV_HOME}));
+    FILE *changed=fopen(path,"ab");
+    assert(changed && fputc(' ',changed)!=EOF && !fclose(changed));
+    launch(d,third);
+    assert(d->prompt && !d->script);
     device_removed(d);
     assert(!d->script && !d->prompt);
     app_publish_owner(NULL,NULL,NULL);
     device_destroy(d);
-    puts("SDK launcher OK: seed, legacy isolation, one-shot consent, 10 apps, 2 identities, 4 previews, cancel, publish, removal");
+    puts("SDK launcher OK: seed, legacy isolation, persisted consent, review, revocation, changed code, 10 apps, 2 identities, 4 previews, cancel, publish, removal");
 }

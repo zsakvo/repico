@@ -49,6 +49,14 @@ function createApp(sdk) {
 
 点按操作产生 `{type:"action",id:"…"}`。中键返回系统，侧键触发 `back`，应用处理后返回 `true`。按下和释放必须命中同一目标。新操作区域在屏幕提交成功后才接受点按。请用稳定且可区分的 ID，并将确认写入和删除放在第二步操作中。
 
+## 阅读类组件
+
+- `text(value,{style:"frontispiece"})` 绘制日出与书页的插图和居中标题，固定高 444。
+- `tabs({style:"compact",title,items,selected})` 左侧显示说明，右侧是两个等宽选项。固定高 72。
+- `list({style:"books",items,rowHeight:112})` 支持图书标题、作者（detail）、封面句柄（image）和整数百分比（progress 为 0 至 100，缺省不展示）。行高至少 96。用 `feature` 展示大图书目与进度线，行高 144 至 160，默认 160。
+- `list({style:"chapters",items})` 把 detail 排在右侧，章节项可用 `current:true` 标出当前位置。
+- `grid({style:"books",columns:2,items})` 每格显示封面、label 和 detail。最多三列，行高 220 至 400，默认 320。缺图时使用书名生成灰阶封面。真实书封使用和 image 网格相同的预览句柄。
+
 ## 组件
 
 | 构造方法 | 参数约定和尺寸 |

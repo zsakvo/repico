@@ -1,5 +1,6 @@
 // One foreground transfer. The UI owns job until the worker publishes its result.
 #include "app_https.h"
+#include "app_field.h"
 #ifdef ESP_PLATFORM
 #include "sdkconfig.h"
 #endif
@@ -7,6 +8,7 @@
 #include "esp_crt_bundle.h"
 #include "esp_http_client.h"
 #include "esp_log.h"
+#include "esp_heap_caps.h"
 #include "esp_tls_errors.h"
 #include "mbedtls/x509.h"
 #include "esp_netif.h"
@@ -27,13 +29,20 @@
 #include <unistd.h>
 
 
-enum { URL_MAX=4096, CHUNK=8192 };
+enum { URL_MAX=4096, CHUNK=8192, WEB_STACK=12288, RADIO_MARGIN=12288 };
+#define INTERNAL_RAM (MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT)
+
+static void *web_buffer(size_t n)
+{
+    return heap_caps_malloc(n,MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+}
 
 typedef struct {
     const Manifest *manifest;
     int status, failure;
     int64_t deadline;
-    size_t limit, length;
+    size_t limit, length, kept;
+    const char *field;
     atomic_uint completed, total;
     char url[URL_MAX+1], location[URL_MAX+1];
     char *output,*post,*referer;
@@ -142,7 +151,7 @@ static bool receive(Request *r,esp_http_client_handle_t client,int file,uint8_t 
     r->total=(unsigned)size;
     if (file<0) {
         if (size) r->limit=(size_t)size;
-        r->body=malloc(r->limit+1);
+        r->body=web_buffer((r->field ? FIELD_WINDOW : r->limit)+1);
         if (!r->body) return failed(r,WEB_MEMORY);
     }
     size_t tail=0;
@@ -153,10 +162,12 @@ static bool receive(Request *r,esp_http_client_handle_t client,int file,uint8_t 
         if (!n) {
             if (tail && write(file,block,tail)!=(ssize_t)tail)
                 return failed(r,errno==ENOSPC ? WEB_SPACE : WEB_STORAGE);
-            if (r->body) r->body[r->length]=0;
+            if (r->body) r->body[r->field ? r->kept : r->length]=0;
             return (!size || r->length==(size_t)size) && esp_http_client_is_complete_data_received(client);
         }
-        if (file<0) memcpy(r->body+r->length,block,n);
+        if (r->field) {
+            if (!field_feed(r->body,&r->kept,r->field,block,n)) return failed(r,WEB_FORMAT);
+        } else if (file<0) memcpy(r->body+r->length,block,n);
         else {
             if (credential_echo(r,block,tail+n)) return failed(r,WEB_DENIED);
             // Defer writing the trailing bytes until any split secret can be detected.
@@ -264,7 +275,7 @@ static void worker(void *arg)
     Request *r=arg;
     // Do not disable certificate checks or silently change the PMU clock.
     bool valid_clock=clock_valid();
-    uint8_t *block=valid_clock ? malloc(CHUNK+ACCOUNT_SECRET) : NULL;
+    uint8_t *block=valid_clock ? web_buffer(CHUNK+ACCOUNT_SECRET) : NULL;
     r->failure=!valid_clock ? WEB_CLOCK : block ? WEB_STORAGE : WEB_MEMORY;
     char tmp[536];
     int fd=-1;
@@ -290,6 +301,10 @@ static void worker(void *arg)
     if (esp_timer_get_time()>=r->deadline) r->failure=WEB_TIMEOUT;
     if (!ok && !cancel)
         ESP_LOGW("app-web","request failed, reason=%d status=%d",r->failure,r->status);
+    if (ok) ESP_LOGI("app-web","%s bytes=%u internal=%u low=%u",
+        r->output ? "file" : "response",(unsigned)r->length,
+        (unsigned)heap_caps_get_free_size(INTERNAL_RAM),
+        (unsigned)heap_caps_get_minimum_free_size(INTERNAL_RAM));
     state=ok && !cancel ? 1 : r->failure;
     vTaskDelete(NULL);
 }
@@ -309,7 +324,9 @@ static void dispatch(Request *r)
 {
     r->waiting=false;
     state=0;
-    if (xTaskCreate(worker,"app-web",12288,r,2,NULL)!=pdPASS) state=WEB_MEMORY;
+    // Wi-Fi allocates internal-only timers on modem wake, even mid-request.
+    if (heap_caps_get_free_size(INTERNAL_RAM)<WEB_STACK+RADIO_MARGIN ||
+        xTaskCreate(worker,"app-web",WEB_STACK,r,2,NULL)!=pdPASS) state=WEB_MEMORY;
 }
 
 
@@ -321,6 +338,8 @@ int app_https_request(const Manifest *manifest,const char *url,const char *outpu
         !app_same_origin(o->account->origin,url) || (!o->login && !*o->account->cookies.secret)))
         return WEB_DENIED;
     if (o->login && (!o->account || output)) return WEB_DENIED;
+    if (o->field && (!o->account || o->login || output || strlen(o->field)<3 ||
+                     strlen(o->field)>50)) return WEB_DENIED;
     if (o->propfind && (o->login || o->body || output || o->account || o->referer)) return WEB_DENIED;
     if (o->referer) {
         if (!manifest_allows_url(manifest,o->referer) || strlen(o->referer)>1024) return WEB_DENIED;
@@ -331,6 +350,7 @@ int app_https_request(const Manifest *manifest,const char *url,const char *outpu
     Request *r=calloc(1,sizeof(*r));
     if (!r) return WEB_MEMORY;
     r->account=o->account;
+    r->field=o->field;
     r->login=o->login;
     r->propfind=o->propfind;
     const char *body=o->propfind ?
@@ -349,7 +369,7 @@ int app_https_request(const Manifest *manifest,const char *url,const char *outpu
     job=r;
     r->manifest=manifest;
     r->limit=output ? WEB_STREAM_LIMIT : o->login ? WEB_JSON_LIMIT :
-        o->account && (o->json || o->field) ? WEB_SESSION_LIMIT :
+        o->field ? FIELD_WIRE_LIMIT : o->account ? WEB_SESSION_LIMIT :
         o->json ? WEB_JSON_LIMIT : WEB_TEXT_LIMIT;
     r->deadline=esp_timer_get_time()+(output ? 300000000 : 45000000);
     strcpy(r->url,url);
@@ -378,7 +398,7 @@ int app_https_poll(const uint8_t **data,size_t *length,int *status)
         result=state;
     }
     if (data) *data=result>0 ? job->body : NULL;
-    if (length) *length=result>0 ? job->length : 0;
+    if (length) *length=result>0 ? (job->field ? job->kept : job->length) : 0;
     if (status) *status=result && job ? job->status : 0;
     if (!result && !active(job)) interrupt();
     return result;
@@ -401,7 +421,7 @@ void app_https_release(void)
         vTaskDelay(1);
     }
 
-    if (job->body) app_erase(job->body,job->length);
+    if (job->body) app_erase(job->body,job->field ? FIELD_WINDOW+1 : job->length);
     if (job->post) app_erase(job->post,strlen(job->post));
     free(job->post);
     free(job->referer);

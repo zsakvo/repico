@@ -9,6 +9,7 @@
 #include "app_install.h"
 #include "app_publish.h"
 #include "device.h"
+#include "fs_util.h"
 #include "zip.h"
 #include <dirent.h>
 #include <errno.h>
@@ -17,7 +18,7 @@
 #include <unistd.h>
 #ifdef ESP_PLATFORM
 #include "esp_random.h"
-#define lstat stat
+#include "esp_log.h"
 #elif defined(__EMSCRIPTEN__)
 #include "../web/crypto.h"
 #endif
@@ -26,7 +27,7 @@ enum { MAGIC=0x314d4950, MAX_BOOK=128*1024*1024, CHUNK=8192 };
 typedef struct {
     uint32_t magic, generation, count, next, bytes, checksum, last_crc, last_size;
     unsigned char owner[32], package[32];
-    char work[128], revision[128], title[192], last[128];
+    char work[128], revision[128], title[192], author[128], last[128];
     unsigned char epub;
     uint32_t crc;
 } Record;
@@ -36,22 +37,6 @@ struct ImportState {
 };
 
 void import_close(ImportState *s) { free(s); }
-
-static bool folder(const char *path)
-{
-    struct stat st;
-    if (mkdir(path,0700) && errno!=EEXIST) return false;
-    return !lstat(path,&st) && S_ISDIR(st.st_mode);
-}
-
-static bool regular(const char *path,struct stat *st)
-{
-    if (lstat(path,st) || !S_ISREG(st->st_mode)) return false;
-#ifndef ESP_PLATFORM
-    if (st->st_nlink!=1) return false;
-#endif
-    return true;
-}
 
 static bool durable(FILE *f)
 {
@@ -90,14 +75,15 @@ static bool matches(const Record *r,const Manifest *m,const unsigned char identi
         r->bytes<=MAX_BOOK && r->epub<=1 && !memcmp(r->owner,identity,32) &&
         !memcmp(r->package,m->digest,32) && clean_text(r->work,sizeof(r->work)) &&
         clean_text(r->revision,sizeof(r->revision)) && clean_text(r->title,sizeof(r->title)) &&
-        clean_text(r->last,sizeof(r->last)) && r->crc==rd_crc(0,r,offsetof(Record,crc));
+        clean_text(r->author,sizeof(r->author)) && clean_text(r->last,sizeof(r->last)) &&
+        r->crc==rd_crc(0,r,offsetof(Record,crc));
 }
 
 static bool read_slot(const ImportState *s,const char *slot,Record *r)
 {
     struct stat st;
     char path[RD_PATH];
-    if (!part(s,slot,path) || !regular(path,&st) || st.st_size!=sizeof(*r)) return false;
+    if (!part(s,slot,path) || !fs_is_reg_single(path,&st) || st.st_size!=sizeof(*r)) return false;
     FILE *f=fopen(path,"rb");
     if (!f) return false;
     bool ok=fread(r,1,sizeof(*r),f)==sizeof(*r);
@@ -120,7 +106,7 @@ static bool save(ImportState *s,Record *r)
     ++r->generation;
     r->crc=rd_crc(0,r,offsetof(Record,crc));
     if (!part(s,r->generation%2 ? "a" : "b",path) ||
-        (!regular(path,&st) && errno!=ENOENT)) return false;
+        (!fs_is_reg_single(path,&st) && errno!=ENOENT)) return false;
     FILE *f=fopen(path,"wb");
     if (!f) return false;
     bool ok=fwrite(r,1,sizeof(*r),f)==sizeof(*r) && durable(f);
@@ -132,8 +118,8 @@ static bool save(ImportState *s,Record *r)
 static bool target(const ImportState *s,Device *d,char out[RD_PATH])
 {
     char base[RD_PATH],dir[RD_PATH],name[168];
-    if (!path_join(base,d->sources.sd,"books") || !folder(base) ||
-        !path_join(dir,base,"PicoNext") || !folder(dir)) return false;
+    if (!path_join(base,d->sources.sd,"books") || !fs_ensure_dir(base,0700) ||
+        !path_join(dir,base,"PicoNext") || !fs_ensure_dir(dir,0700)) return false;
     size_t n=0;
     const char *title=s->record.title;
     for (;title[n] && n<110;n++)
@@ -162,18 +148,37 @@ static void new_handle(char out[33])
     for (int i=0;i<16;++i) snprintf(out+2*i,3,"%02x",bytes[i]);
 }
 
-static bool epub_file(FILE *f,uint32_t n)
+static const char *epub_error(FILE *f,uint32_t n)
 {
+    // Do not log server data, paths or account identifiers.
+    unsigned char header[8]={0};
+    if (fread(header,1,sizeof(header),f)<sizeof(header) && ferror(f)) return "IO";
+    if (memcmp(header,"PK\003\004",4)) {
+#ifdef ESP_PLATFORM
+        const char *kind=!memcmp(header,"UEsDB",5) ? "base64-zip" :
+            header[0]=='{' || header[0]=='[' ? "json" : header[0]=='<' ? "markup" :
+            header[0]==31 && header[1]==139 ? "gzip" : "other";
+        ESP_LOGW("imports","expected EPUB, received %s bytes=%u",kind,(unsigned)n);
+#endif
+        return "INVALID";
+    }
+    if (fseek(f,0,SEEK_SET)) return "IO";
     Zip z={0};
-    bool ok=!zip_open(&z,f,n) && zip_lookup(&z,"META-INF/container.xml")>=0;
+    int err=zip_open(&z,f,n);
+    bool ok=!err && zip_lookup(&z,"META-INF/container.xml")>=0;
     bool package=false;
     for (uint32_t i=0;ok && i<z.count;i++) {
         const char *name=z.paths.pool+z.entries[i].name;
         const char *dot=strrchr(name,'.');
-        if (dot && !strcmp(dot,".opf") && z.entries[i].size) package=true;
+        if (dot && !strcasecmp(dot,".opf") && z.entries[i].size) package=true;
     }
     zip_free(&z);
-    return ok && package;
+    if (ok && package) return NULL;
+#ifdef ESP_PLATFORM
+    ESP_LOGW("imports","EPUB rejected zip=%d container=%d package=%d",err,ok,package);
+#endif
+    if (err==RD_MEMORY || err==RD_LIMIT) return "LIMIT";
+    return err==RD_IO ? "IO" : "INVALID";
 }
 
 // Validate UTF-8 incrementally, including code points spanning two reads.
@@ -200,30 +205,55 @@ static const char *append(ImportState *s,const cJSON *chapter,const char *stream
     Record next=s->record;
     char uid[128],title[256],path[RD_PATH];
     int index=integer(chapter,"index");
-    if (!stream || !field(uid,sizeof(uid),chapter,"uid") ||
+    const cJSON *text_item=cJSON_GetObjectItemCaseSensitive(chapter,"text");
+    const char *text=cJSON_GetStringValue(text_item);
+    if (stream && text_item) return "INVALID";
+    if ((!stream && (!text || !*text || next.epub)) ||
+        !field(uid,sizeof(uid),chapter,"uid") ||
         !field(title,sizeof(title),chapter,"title") || index<0) return "INVALID";
     bool repeat=(unsigned)(index+1)==next.next;
     if ((repeat && strcmp(uid,next.last)) || (!repeat && (unsigned)index!=next.next) ||
         (unsigned)index>=next.count) return "STALE";
     struct stat st;
-    if (!regular(stream,&st) || st.st_size<=0 || st.st_size>32*1024*1024 ||
-        !part(s,"part",path)) return "INVALID";
-    size_t size=st.st_size;
-    if (!repeat && size+strlen(title)+8>MAX_BOOK-next.bytes) return "LIMIT";
-    FILE *in=fopen(stream,"rb"),*out=NULL;
-    if (!in) return "IO";
+    size_t size=0;
+    if (stream) {
+        if (!fs_is_reg_single(stream,&st) || st.st_size<=0 || st.st_size>32*1024*1024 ||
+            !part(s,"part",path)) return "INVALID";
+        size=(size_t)st.st_size;
+    } else {
+        size=strlen(text);
+        if (!size || size>32*1024*1024 || !part(s,"part",path)) return "INVALID";
+    }
+    size_t extra=strlen(title)+8+(!index && !next.epub && next.author[0] ? strlen(next.title)+strlen(next.author)+24 : 0);
+    if (!repeat && (size>MAX_BOOK-next.bytes || extra>MAX_BOOK-next.bytes-size)) return "LIMIT";
+    FILE *in=stream ? fopen(stream,"rb") : NULL,*out=NULL;
+    if (stream && !in) return "IO";
     unsigned char *buf=malloc(CHUNK+4);
     const char *error="IO";
     if (!buf) goto done;
-    if (next.epub && !epub_file(in,size)) {error="INVALID";goto done;}
-    if (fseek(in,0,SEEK_SET)) goto done;
+    if (next.epub) {
+        const char *problem=epub_error(in,size);
+        if (problem) {error=problem;goto done;}
+        // Create the recovery record before the first write, never for
+        // a rejected response or a request that did not reach append.
+        if (!next.generation && !save(s,&next)) goto done;
+    }
+    if (in && fseek(in,0,SEEK_SET)) goto done;
     if (!repeat) {
-        bool exists=regular(path,&st);
+        bool exists=fs_is_reg_single(path,&st);
         if ((!exists && (errno!=ENOENT || next.bytes)) ||
             (exists && st.st_size<(off_t)next.bytes)) {error="STALE";goto done;}
         out=fopen(path,exists ? "r+b" : "wbx");
         if (!out || fseek(out,next.bytes,SEEK_SET)) goto done;
         if (!next.epub) {
+            if (!index && next.author[0]) {
+                char intro[360];
+                int intro_n=snprintf(intro,sizeof(intro),"《%s》\n作者：%s\n\n",next.title,next.author);
+                if (intro_n<=0 || (size_t)intro_n>=sizeof(intro) ||
+                    fwrite(intro,1,(size_t)intro_n,out)!=(size_t)intro_n) goto done;
+                next.checksum=rd_crc(next.checksum,intro,(size_t)intro_n);
+                next.bytes+=(uint32_t)intro_n;
+            }
             char heading[272];
             int n=snprintf(heading,sizeof(heading),"%s%s\n",index ? "\n\n" : "",title);
             if (fwrite(heading,1,n,out)!=(size_t)n) goto done;
@@ -232,11 +262,16 @@ static const char *append(ImportState *s,const cJSON *chapter,const char *stream
         }
     }
     uint32_t crc=rd_crc(0,title,strlen(title));
-    size_t keep=0;
+    size_t keep=0,off=0;
     for (size_t left=size;left;) {
         size_t n=left>CHUNK ? CHUNK : left;
         if (!app_publish_device()) {error="MEDIA_GONE";goto done;}
-        if (fread(buf+keep,1,n,in)!=n) goto done;
+        if (in) {
+            if (fread(buf+keep,1,n,in)!=n) goto done;
+        } else {
+            memcpy(buf+keep,text+off,n);
+            off+=n;
+        }
         if (out && fwrite(buf+keep,1,n,out)!=n) goto done;
         crc=rd_crc(crc,buf+keep,n);
         next.checksum=rd_crc(next.checksum,buf+keep,n);
@@ -261,7 +296,7 @@ static const char *append(ImportState *s,const cJSON *chapter,const char *stream
 done:
     if (error && errno==ENOSPC && !strcmp(error,"IO")) error="NO_SPACE";
     if (out) fclose(out);
-    fclose(in);
+    if (in) fclose(in);
     free(buf);
     return error;
 }
@@ -269,7 +304,7 @@ done:
 static bool verify_file(const char *path,const Record *r)
 {
     struct stat st;
-    if (!regular(path,&st) || st.st_size!=r->bytes) return false;
+    if (!fs_is_reg_single(path,&st) || st.st_size!=r->bytes) return false;
     FILE *f=fopen(path,"rb");
     if (!f) return false;
     unsigned char *buf=malloc(CHUNK);
@@ -317,6 +352,12 @@ static const char *begin(ImportState *s,const Manifest *m,const unsigned char *o
         !field(proposed.revision,sizeof(proposed.revision),arg,"revision") ||
         !field(proposed.title,sizeof(proposed.title),arg,"title") ||
         !field(fmt,sizeof(fmt),arg,"format")) return "INVALID";
+    const cJSON *author_item=cJSON_GetObjectItemCaseSensitive(arg,"author");
+    if (author_item && !cJSON_IsNull(author_item)) {
+        const char *author=cJSON_GetStringValue(author_item);
+        if (!author || !clean_text(author,sizeof(proposed.author))) return "INVALID";
+        strcpy(proposed.author,author);
+    }
     proposed.count=count;
     proposed.epub=!strcmp(fmt,"epub");
     if (proposed.epub ? count!=1 : strcmp(fmt,"txt")!=0) return "INVALID";
@@ -331,20 +372,24 @@ static const char *begin(ImportState *s,const Manifest *m,const unsigned char *o
     if (recover(s,m,owner)) {
         Record *r=&s->record;
         if (r->count!=proposed.count || r->epub!=proposed.epub ||
-            strcmp(r->work,proposed.work) || strcmp(r->revision,proposed.revision)) return "STALE";
+            strcmp(r->work,proposed.work) || strcmp(r->revision,proposed.revision) ||
+            strcmp(r->author,proposed.author)) return "STALE";
         struct stat st;
         if (!part(s,"part",path)) return "LIMIT";
-        if (r->next && !regular(path,&st)) {
+        if (r->next && !fs_is_reg_single(path,&st)) {
             if (errno!=ENOENT || r->next!=r->count) return "STALE";
             if (!target(s,d,path)) return "IO";
-            if (regular(path,&st)) return finish(s,d,result);
+            if (fs_is_reg_single(path,&st)) return finish(s,d,result);
             if (errno!=ENOENT || !discarded(s)) return "STALE";
             if (!save(s,&proposed)) return "IO";
         } else if (r->next && st.st_size<r->bytes) return "STALE";
     } else {
         struct stat st;
         if (!part(s,"part",path) || !lstat(path,&st) || errno!=ENOENT) return "STALE";
-        if (!save(s,&proposed)) return io_error();
+        if (proposed.epub) {
+            proposed.crc=rd_crc(0,&proposed,offsetof(Record,crc));
+            s->record=proposed;
+        } else if (!save(s,&proposed)) return io_error();
     }
     new_handle(s->tx);
     if (!cJSON_AddStringToObject(result,"tx",s->tx) ||
@@ -415,7 +460,7 @@ const char *import_run(ImportState **state,const Manifest *m,const unsigned char
         if (!s) return "LIMIT";
         char sub[64]="import-";
         for (int i=0;i<16;++i) snprintf(sub+7+i*2,3,"%02x",identity[i]);
-        if (!path_join(s->folder,d->sources.cache,sub) || !folder(s->folder)) {
+        if (!path_join(s->folder,d->sources.cache,sub) || !fs_ensure_dir(s->folder,0700)) {
             free(s);
             return io_error();
         }
@@ -480,18 +525,18 @@ const char *import_file(const char *stream,const char *name,cJSON **value)
     if (!import_name(name) || !stream) return "INVALID";
     if (d->library->count>=UI_MAX_BOOKS) return "LIMIT";
     struct stat st;
-    if (!regular(stream,&st) || st.st_size<=0 || st.st_size>32*1024*1024) return "STALE";
+    if (!fs_is_reg_single(stream,&st) || st.st_size<=0 || st.st_size>32*1024*1024) return "STALE";
     FILE *f=fopen(stream,"rb");
     if (!f) return "IO";
     bool epub=!strcasecmp(strrchr(name,'.'),".epub");
-    bool valid=epub ? epub_file(f,st.st_size) : valid_text(f);
+    const char *error=epub ? epub_error(f,st.st_size) : valid_text(f) ? NULL : "INVALID";
     if (fclose(f)) return "IO";
     if (d!=app_publish_device()) return "MEDIA_GONE";
-    if (!valid) return "INVALID";
+    if (error) return error;
 
     char base[RD_PATH],dir[RD_PATH],dest[RD_PATH],id[24];
-    if (!path_join(base,d->sources.sd,"books") || !folder(base) ||
-        !path_join(dir,base,"PicoNext") || !folder(dir) || !path_join(dest,dir,name)) return "IO";
+    if (!path_join(base,d->sources.sd,"books") || !fs_ensure_dir(base,0700) ||
+        !path_join(dir,base,"PicoNext") || !fs_ensure_dir(dir,0700) || !path_join(dest,dir,name)) return "IO";
     if (!lstat(dest,&st)) return "STALE";
     if (errno!=ENOENT) return io_error();
     snprintf(id,sizeof(id),"%016llx",(unsigned long long)rd_path_id(dest));

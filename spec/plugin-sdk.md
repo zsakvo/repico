@@ -63,9 +63,9 @@ function createApp(sdk) {
 python3 tools/bundle_apps.py --package sdk-examples/org.example.calendar
 ```
 
-- 基础界面、时间、私有存储和前台事件无需授权。选书只返回用户选定的图书。必需权限不可满足时阻止启动。可选权限在启动确认页默认关闭，点按开关后仅本次生效。退出后重新授权。
+- 基础界面、时间、私有存储和前台事件无需授权。选书只返回用户选定的图书。必需权限不可满足时阻止启动。可选权限首次默认关闭。确认启动后，设备记住该应用包的选择，包括关闭的可选项。相同内容重开或重启后无需再确认。在「全部应用 → 存储卡」长按应用可更改或撤销授权。返回键不改变授权。
 - 联网必须声明 `network` 和 1 至 24 个完整小写 HTTPS 来源。每项最多 95 字节，可显式指定端口，无路径和通配符。每次跳转检查目标。普通请求不发凭证。仅允许通过账号句柄发起同源认证请求，不能自定义任意请求头。
-- 用户确认时，启动器只对刚才核对的清单和脚本签发一次性许可。真正加载时复核内容。更换脚本无需刷固件，不能继承旧授权。随附应用也走相同流程。
+- 启动器每次检查完整清单和入口脚本的组合摘要，匹配已保存记录才签发本次启动凭据，加载时再次核对。修改文件内容（包括来源或权限）后需重新确认。记录存放在设备 NVS 或网页模拟器的独立虚拟存储中。记录缺失、无效或存储失败时不自动授权。原样重装同一个包仍可复用授权，卸载前可先撤销。随附应用与第三方应用规则相同。
 - 当前没有发布者签名验证。应用存储按目录和包内容隔离。同版本、同内容重开会保留数据，改动脚本或清单会进入新的空存储，旧数据留在原目录。普通存储不能保存密钥。尚无跨版本迁移和独立升级自动回退保证。
 
 ## 3. 生命周期和返回
@@ -142,8 +142,8 @@ python3 tools/bundle_apps.py --package sdk-examples/org.example.calendar
 - 每屏除页面标题外最多 160 个绘制节点，字符串合计 32 KiB。分页、底部按钮和弹层也占用节点。操作 ID、标签、说明、图片句柄分别最多 80、1024、1024、128 个 UTF-8 字节。
 - `sdk.clock.now()` 返回 `year,month,day,hour,minute,second,weekday,timestamp,synced`。UTC+8，月份从 1 起，周日为 0，时间戳单位毫秒。`synced` 只判断年份达到 2020，不能据此认定已通过网络校时。
 - `sdk.library.pick()` 返回 `{bookId,title,author,hasCover,book}`。`sdk.library.list({limit:10, missingCover:true, cursor:null})` 默认每页 10 本，最多 20 本。只接受上一页返回的游标。摘要含 `bookId,title,author,hasCover`，可操作的卡上图书另附当页有效的 `book`。两种入口均须用 `book`、单独的 `cover.write` 权限与用户逐本确认来修改封面。
-- 支持 HTTPS GET、POST 及匿名 WebDAV 目录查询 `PROPFIND`。POST 的 `body` 为 JSON 对象或数组。文本、普通 JSON 和流分别限制为 160 KiB、96 KiB 和 32 MiB。带账号的 JSON 和字段提取输入最大 768 KiB，仍受解析内存和回调限时约束。`referer` 须在清单内，跨源仅允许匿名 GET 指定来源根页。流进度以字节计，未知总量为 `null`。同时保留最近四个流及关联预览。图片不超过 8 MiB 和 1,048,576 像素，`preview` 第二参数为 `{width:256,height:256}`，每边最大 256。字体安装支持 TTF。
-- 清单 8 KiB，脚本 192 KiB。堆预算为普通包 512 KiB、联网包 1536 KiB、账号包 2560 KiB。启动预算 2 秒，单次 JS 回调 400 毫秒。私有 JSON 总计 64 KiB，键长为 1 至 80 个 JS 码元。文件操作和任务提交不能放在 `render()` 中。
+- 支持 HTTPS GET、POST 及匿名 WebDAV 目录查询 `PROPFIND`。POST 的 `body` 为 JSON 对象或数组。匿名文本、普通 JSON 和流分别限制为 160 KiB、96 KiB 和 32 MiB。带账号的 JSON 与文本上限是 768 KiB，字段扫描上限是 4 MiB。解析和回调仍受内存及时间限制。`referer` 须在清单内，跨源仅允许匿名 GET 指定来源根页。流进度以字节计，未知总量为 `null`。同时保留最近四个流及关联预览。图片不超过 8 MiB 和 1,048,576 像素，`preview` 第二参数为 `{width:256,height:256}`，每边最大 256。字体安装支持 TTF。
+- 清单 8 KiB，脚本 192 KiB。堆预算为普通包 512 KiB、联网包 1536 KiB、账号包 2560 KiB。启动预算 2 秒，普通 JS 回调 400 毫秒。异步任务事件每 256 字节额外分配 1 毫秒解析时间，单次回调合计最多 2 秒。私有 JSON 总计 64 KiB，键长为 1 至 80 个 JS 码元。文件操作和任务提交不能放在 `render()` 中。
 - 流和图像句柄只在所属会话与挂载期间有效。会话切换或拔卡后重新选择资源。退出时宿主停止投递并回收资源。
 
 ### 插件界面规范
@@ -209,14 +209,14 @@ sdk.net.request({
 
 宿主读取指定 Cookie 或 JSON 字段。返回 `{authenticated,persisted,accountId}`。登录成功且未持久化时必须提示用户仅本次有效。正常退出仅释放句柄，再打开同一包时可复用设备 NVS 中的会话。清单、脚本或来源变化均不能继承。注销用 `accounts.clear(account)`。认证请求遇到 HTTP 401 需重新登录。
 
-已登录请求传入 `account`，目标须与账号同源。用 `response:"field", field:"name"` 可从较大响应里提取一个带引号的标量或十进制整数。字段名仅接受字母、数字和下划线，最长 48 字节。不要用它解析重复字段或嵌套对象。完整交互见[微信读书示例](../sdk-apps/org.pico.weread/main.js)。源包可附带 `library.js`，打包时合入入口，卡上仍只有一份脚本。
+已登录请求传入 `account`，目标须与账号同源。用 `response:"field", field:"name"` 可从较大响应里提取一个带引号的标量或十进制整数。字段名仅接受字母、数字和下划线，最长 48 字节。设备端对 `field` 响应分块扫描，最多读取 4 MiB，保留 16 KiB 窗口，标量内容上限 128 字节。不要用它解析重复字段或嵌套对象。完整交互见[微信读书示例](../sdk-apps/org.pico.weread/main.js)。源包可附带 `library.js`，打包时合入入口，卡上仍只有一份脚本。
 
 ### 分章导入与恢复
 
 公开目录整本下载见[网络书库与整文件导入](plugin-sdk-services.md#网络书库与整文件导入)。以下账号事务额外声明 `book.import`。宿主保管文件和路径，只接受同一登录会话发起的流。示例中每一步都等待上一步的成功事件。
 
-1. 调用 `imports.begin({account:handle,origin:origin,workId:id,revision:rev,title:name,count:n,format:"txt"})`。返回 `{tx,nextIndex}`，索引从 0 开始。已完成的作品可能直接返回 `bookId`。TXT 支持 1 至 65535 章，总量受 128 MiB 上限约束。整本 EPUB 使用 `format:"epub",count:1`。
-2. 用 `net.request({url:url,account:handle,response:"stream"})` 获取允许保存的内容。调用 `imports.append(tx,{index:i,uid:uid,title:title,content:stream})`。收到确认再推进。只允许原样重放最近一次提交，乱序或内容冲突返回 `STALE`。TXT 每章为 UTF-8，EPUB 需通过容器和书目结构检查。
+1. 调用 `imports.begin({account:handle,origin:origin,workId:id,revision:rev,title:name,author:author,count:n,format:"txt"})`（`author` 可选，TXT 事务首章前写入书名与作者）。返回 `{tx,nextIndex}`，索引从 0 开始。已完成的作品可能直接返回 `bookId`。TXT 支持 1 至 65535 章，总量受 128 MiB 上限约束。整本 EPUB 使用 `format:"epub",count:1`。新建的 EPUB 事务在校验通过、准备写入文件时才保存断点，下载失败和格式错误不会新增空记录。
+2. 用 `net.request({url:url,account:handle,response:"stream"})` 获取流句柄，或用 `response:"text"` 在插件内解码章节正文。调用 `imports.append(tx,{index:i,uid:uid,title:title,content:stream})`（或 TXT 模式传 `text:utf8Text`，单次请求参数上限 768 KiB，与 `content` 二选一）。收到确认再推进。只允许原样重放最近一次提交，乱序或内容冲突返回 `STALE`。TXT 每章为 UTF-8，EPUB 需通过容器和书目结构检查。
 3. 调用 `imports.commit(tx)`，成功后取得 `bookId`。成书位于卡上 `/books/PicoNext/`。同一事务重复提交先校验成书，不覆盖不同内容的文件。
 4. 用 `imports.list({origin:origin,account:handle})` 取回 `items`，最多 64 条。每项含 `checkpoint,workId,revision,title,nextIndex,count`。用户确认后可用 `imports.discard(checkpoint)` 删除暂存。续传从已确认章节开始，半个文件需重新请求。账号、包或目录版本变化时不可沿用原事务。
 

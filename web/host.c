@@ -4,6 +4,7 @@
 #include "crypto.h"
 #include <emscripten.h>
 #include <string.h>
+#include <stdio.h>
 #include <time.h>
 
 EM_JS(int, web_sha256, (const void *data, size_t length, uint8_t *out), {
@@ -19,6 +20,18 @@ EM_JS(int, web_derive, (const uint8_t *digits, const uint8_t *salt, uint8_t *out
     return 1;
 });
 
+static bool store_grant(GrantOp op,const char *key,AppGrant *record)
+{
+    char path[40];
+    snprintf(path,sizeof path,"/grants/%s",key);
+    if (op==GRANT_DELETE) return remove(path)==0;
+    FILE *f=fopen(path,op==GRANT_READ ? "rb" : "wb");
+    if (!f) return false;
+    bool ok=op==GRANT_READ ? fread(record,sizeof(*record),1,f)==1 && fgetc(f)==EOF
+                           : fwrite(record,sizeof(*record),1,f)==1;
+    return fclose(f)==0 && ok;
+}
+
 static Device *dev;
 static int revision;
 static bool present(void *ctx, const uint8_t *frame, UiDirty dirty, bool full)
@@ -33,6 +46,7 @@ EMSCRIPTEN_KEEPALIVE int web_scan(void)
     if (!dev) {
         dev = device_create(present,NULL);
         if (!dev || !sources_init(&dev->sources,"/card","/flash")) return -1;
+        dev->grant_store=store_grant;
         lock_init(&dev->lock,true,NULL,0,NULL);
         app_publish_owner(dev,mounted,NULL);
     } else device_detach(dev);

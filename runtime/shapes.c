@@ -4,6 +4,7 @@
 #include "services.h"
 #include "vendor/qrcodegen.h"
 #include <math.h>
+#include <stdio.h>
 #include <string.h>
 
 static void disc(const UiCanvas *c, int x, int y, int radius, int shade)
@@ -70,6 +71,103 @@ static void row_text(const UiCanvas *c,UiDirty b,const Node *node)
     c->fill(c->ctx,b.x,b.y+b.h-1,b.w,1,13);
 }
 
+// Typeset fallback jackets use the same cover area as downloaded art.
+// All coordinates are local to the node so partial updates never cross hit boxes.
+static void jacket(const Node *n,const UiCanvas *c,Service *svc,int x,int y,int w,int h)
+{
+    if (*n->image && service_image(svc,n->image,c,x,y,w,h)) return;
+    unsigned seed=0;
+    for (const unsigned char *s=(const unsigned char *)n->label;*s;s++) seed=seed*31+*s;
+    int paper=10+seed%5,ink=2+seed%5;
+    ui_round(c,x,y,w,h,4,paper);
+    c->fill(c->ctx,x+4,y+1,2,h-2,ink);
+    c->fill(c->ctx,x+7,y+2,1,h-4,15);
+    // Sun, three layers of hills and a fine horizon, like a small woodcut.
+    disc(c,x+w*(3+(seed>>4)%4)/9,y+h*3/10,w/9,15);
+    for (int i=9;i<w;i++) {
+        int t=i*100/w;
+        int a=abs(t-(int)(seed%64+16)),b=abs(t-(int)((seed>>7)%80+12));
+        int top=y+h*(36+a/2+((t+7)%13)/4)/100;
+        int near=y+h*(53+b/3)/100;
+        int base=y+h*83/100;
+        c->fill(c->ctx,x+i,top,1,base-top,9);
+        c->fill(c->ctx,x+i,near,1,base-near,ink+2);
+        int shore=y+h*(76-(t-48)*(t-48)/220)/100;
+        c->fill(c->ctx,x+i,shore,1,base-shore,ink);
+    }
+    c->fill(c->ctx,x+9,y+h*85/100,w-9,1,ink);
+    // Vertical title slip on a large fallback jacket. Keep complete UTF-8 scalars.
+    if (w<78 || !*n->label) return;
+    int px=w/6,top=y+h/12,left=x+w-px-20;
+    const unsigned char *p=(const unsigned char *)n->label;
+    int count=0;
+    char glyph[5][5]={{0}};
+    while (*p && count<5) {
+        int bytes=0;
+        do { glyph[count][bytes++]=(char)*p++; } while ((*p&0xc0)==0x80 && bytes<4);
+        count++;
+    }
+    int high=(px+2)*count+12;
+    c->fill(c->ctx,left,top,px+10,high,2);
+    c->fill(c->ctx,left+1,top+1,px+8,high-2,15);
+    for (int i=0;i<count;i++)
+        c->text(c->ctx,left+3,top+6+i*(px+2),px+4,px,UI_CENTER,glyph[i]);
+}
+
+// Open pages and a rising sun. Scan lines keep the illustration crisp at 4 bpp.
+static void frontispiece(const UiCanvas *c,int x,int y)
+{
+    disc(c,x+30,y-49,41,2);
+    for (int i=0;i<9;i++) {
+        int a=11+i*9;
+        c->fill(c->ctx,x-102,y-60+i*6,a,2,8);
+    }
+    for (int i=-138;i<=138;i++) {
+        int t=abs(i);
+        int curve=(t-102)*(t-102)/360;
+        int top=y-9+curve;
+        c->fill(c->ctx,x+i,top,1,98,15);
+        c->fill(c->ctx,x+i,top,1,4,1);
+        c->fill(c->ctx,x+i,top+98,1,4,1);
+        c->fill(c->ctx,x+i,top+108-t/38,1,2,4);
+        c->fill(c->ctx,x+i,top+117-t/20,1,2,6);
+        if (t<2 || t>=135) c->fill(c->ctx,x+i,top,1,100,1);
+        if (t>19 && t<116) for (int j=0;j<4;j++)
+            if (t>42 || j<3) c->fill(c->ctx,x+i,top+25+15*j,1,2,10);
+    }
+}
+
+static void book_node(const Node *n,const UiCanvas *c,Service *svc)
+{
+    UiDirty b=n->box;
+    int x=b.x,y=b.y,w=b.w,h=b.h,cy=y+h/2;
+    int pct=n->value-1;
+    char progress[16]="";
+    if (pct>=0) snprintf(progress,sizeof progress,"%d%%",pct);
+    if (n->kind==BOOK_TILE) {
+        int height=h-100,wide=height*7/10;
+        if (wide>w-28) wide=w-28;
+        jacket(n,c,svc,x+(w-wide)/2,y+15,wide,height);
+        c->text(c->ctx,x+8,y+h-72,w-16,27,UI_CENTER,n->label);
+        if (*n->detail) c->text(c->ctx,x+8,y+h-35,w-16,22,UI_CENTER|UI_MUTED,n->detail);
+        return;
+    }
+    bool featured=n->kind==BOOK_HEAD;
+    int height=h-26,wide=height*7/10;
+    jacket(n,c,svc,x,y+13,wide,height);
+    int left=x+wide+24,space=w-wide-24;
+    c->text(c->ctx,left,cy-(featured?52:34),space,featured?34:30,0,n->label);
+    if (*n->detail) c->text(c->ctx,left,cy+(featured?-5:9),space-(pct>=0?100:0),24,UI_MUTED,n->detail);
+    if (pct>=0) {
+        c->text(c->ctx,x+w-96,cy+(featured?-5:9),96,24,UI_RIGHT,progress);
+        if (featured) {
+            c->fill(c->ctx,left,cy+45,space,4,13);
+            if (pct) c->fill(c->ctx,left,cy+45,space*pct/100,4,2);
+        }
+    }
+    if (!featured) c->fill(c->ctx,left,y+h-1,space,1,13);
+}
+
 static void paint(const Node *node,const UiCanvas *c,Service *service,const char *icon)
 {
     UiDirty b=node->box;
@@ -77,6 +175,35 @@ static void paint(const Node *node,const UiCanvas *c,Service *service,const char
     int flags=0,px=28;
     const char *s=node->label;
     switch (node->kind) {
+    case FRONTISPIECE:
+        frontispiece(c,cx,y+177);
+        c->text(c->ctx,x,y+h-60,w,38,UI_CENTER,s);
+        return;
+    case BOOK_TILE:
+    case BOOK_HEAD:
+    case BOOK_ROW:
+        book_node(node,c,service);
+        return;
+    case CHAPTER_ROW: {
+        bool current=node->flags&MARKED;
+        if (current) ui_round(c,x,cy-21,6,42,3,1);
+        c->text(c->ctx,x+19,cy-14,w-19-(*node->detail?137:0),27,UI_INK_CENTER,s);
+        if (*node->detail) c->text(c->ctx,x+w-132,cy-12,132,23,
+            UI_INK_CENTER|UI_RIGHT|(current?0:UI_MUTED),node->detail);
+        c->fill(c->ctx,x,y+h-1,w,1,13);
+        return;
+    }
+    case SEGMENT: {
+        // Adjacent halves share a track without drawing into one another.
+        ui_round(c,x,y+5,w,h-10,31,14);
+        c->fill(c->ctx,node->value ? x : cx,y+5,w/2,h-10,14);
+        if (node->flags&SELECTED) {
+            ui_round(c,x+4,y+9,w-8,h-18,27,9);
+            ui_round(c,x+6,y+11,w-12,h-22,25,15);
+        }
+        c->text(c->ctx,x,cy-13,w,26,UI_CENTER|UI_INK_CENTER|(node->flags&SELECTED?0:UI_MUTED),s);
+        return;
+    }
     case TITLE:
         service_heading(service,c,s);
         return;
@@ -251,7 +378,7 @@ void draw_node(const Node *node,const UiCanvas *c,Service *service,const char *i
 {
     paint(node,c,service,icon);
     if (!node->flags || node->kind==TOUCH_CELL || node->kind==SWITCH_ROW ||
-        node->kind==TAB || node->kind==BOARD || node->kind==BOARD_TOP ||
+        node->kind==SEGMENT || node->kind==CHAPTER_ROW || node->kind==TAB || node->kind==BOARD || node->kind==BOARD_TOP ||
         node->kind==BOARD_BOTTOM || node->kind==BOARD_STAR) return;
     UiDirty b=node->box;
     if (node->flags&(SELECTED|WINNING)) {

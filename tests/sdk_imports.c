@@ -85,6 +85,18 @@ int main(int argc,char **argv)
     strcpy(tx,item(v,"tx")->valuestring);
     cJSON_Delete(v);
     write_chapter(0,bad,"INVALID");
+    const char *invalid[]={"response","missing","partial"};
+    for (size_t i=0;i<sizeof(invalid)/sizeof(*invalid);i++) {
+        assert(path_join(bad,argv[1],invalid[i]));
+        write_chapter(0,bad,"INVALID");
+        snprintf(args,sizeof(args),"[\"%s\"]",tx);
+        call("imports.commit",args,NULL,"STALE");
+        v=call("imports.list","[{}]",NULL,NULL);
+        assert(cJSON_GetArraySize(item(v,"items"))==0);
+        cJSON_Delete(v);
+    }
+    assert(path_join(bad,argv[1],"complete"));
+    write_chapter(0,bad,NULL);
     v=call("imports.list","[{}]",NULL,NULL);
     assert(cJSON_GetArraySize(item(v,"items"))==1);
     snprintf(args,sizeof(args),"[\"%s\"]",item(cJSON_GetArrayItem(item(v,"items"),0),"checkpoint")->valuestring);
@@ -92,7 +104,27 @@ int main(int argc,char **argv)
     cJSON_Delete(call("imports.discard",args,NULL,NULL));
     call("imports.discard",args,NULL,"STALE");
     reset();
+    // Direct UTF-8 text chapter import with optional author front-matter.
+    v=call("imports.begin","[{\"workId\":\"txt-direct\",\"revision\":\"v1\",\"title\":\"红楼梦\",\"author\":\"曹雪芹\",\"count\":2,\"format\":\"txt\"}]",NULL,NULL);
+    assert(item(v,"nextIndex")->valueint==0);
+    strcpy(tx,item(v,"tx")->valuestring);
+    cJSON_Delete(v);
+    snprintf(args,sizeof(args),"[\"%s\",{\"index\":0,\"uid\":\"c1\",\"title\":\"第1章 楔子\",\"text\":\"\"}]",tx);
+    call("imports.append",args,NULL,"INVALID");
+    snprintf(args,sizeof(args),"[\"%s\",{\"index\":0,\"uid\":\"c1\",\"title\":\"第1章 楔子\",\"text\":\"bad\\u0007bell\"}]",tx);
+    call("imports.append",args,NULL,"INVALID");
+    snprintf(args,sizeof(args),"[\"%s\",{\"index\":0,\"uid\":\"c1\",\"title\":\"第1章 楔子\",\"text\":\"　　第一段正文\"}]",tx);
+    cJSON_Delete(call("imports.append",args,NULL,NULL));
+    // Idempotent repeat of chapter 0 succeeds; conflicting text fails STALE.
+    cJSON_Delete(call("imports.append",args,NULL,NULL));
+    snprintf(args,sizeof(args),"[\"%s\",{\"index\":0,\"uid\":\"c1\",\"title\":\"第1章 楔子\",\"text\":\"　　篡改正文\"}]",tx);
+    call("imports.append",args,NULL,"STALE");
+    snprintf(args,sizeof(args),"[\"%s\",{\"index\":1,\"uid\":\"c2\",\"title\":\"第2章 续篇\",\"text\":\"　　第二段正文\"}]",tx);
+    cJSON_Delete(call("imports.append",args,NULL,NULL));
+    snprintf(args,sizeof(args),"[\"%s\"]",tx);
+    cJSON_Delete(call("imports.commit",args,NULL,NULL));
+    reset();
     catalog_free(d->library);
     free(d);
-    puts("Import recovery OK: UTF-8 boundary, duplicate, stale, account, resume, commit replay, reject HTML, discard");
+    puts("Import recovery OK: UTF-8 boundary, duplicate, stale, account, resume, commit replay, reject HTML/JSON/incomplete EPUB, retry, discard");
 }

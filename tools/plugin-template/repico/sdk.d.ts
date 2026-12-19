@@ -65,8 +65,11 @@ export interface PageOptions {
   overlay?: Overlay
 }
 export type ListItem = ({ title: string; label?: never } | { label: string; title?: never }) &
-  { id?: string; detail?: string; disabled?: boolean }
+  { id?: string; detail?: string; disabled?: boolean; current?: boolean; image?: ImageHandle; progress?: number }
 export interface GridItem {
+  detail?: string
+  /** books 样式展示的阅读百分比，整数 0 至 100。 */
+  progress?: number
   id?: string
   label?: string | number
   image?: ImageHandle
@@ -81,7 +84,7 @@ export interface GridOptions {
   /** 1 至 12 列，最多 160 格。 */
   columns: number
   items: GridItem[]
-  style?: "plain" | "image" | "tiles" | "board" | "directions" | "palette" | "touchpad"
+  style?: "plain" | "books" | "image" | "tiles" | "board" | "directions" | "palette" | "touchpad"
   rowHeight?: number
   imageRows?: boolean
 }
@@ -90,7 +93,7 @@ export interface UI {
   page(options: PageOptions): Page
   /** 默认高 56，可设 50 至 500。单行显示。 */
   text(value: string | number, options?: {
-    style?: "hint" | "title" | "subtitle" | "metric"; height?: number
+    style?: "frontispiece" | "hint" | "title" | "subtitle" | "metric"; height?: number
   }): Node<"text">
   /** 点按触发 action，id 最多 80 个 UTF-8 字节。 */
   button(id: string, label: string, options?: { primary?: boolean; disabled?: boolean }): Button
@@ -101,9 +104,9 @@ export interface UI {
   /** 显示 assets.preview 返回的缩略图。 */
   image(handle: ImageHandle): Node<"image">
   /** 行高 64 至 160，默认 96。没有 id 的行不可点。 */
-  list(options: { items: ListItem[]; rowHeight?: number }): Node<"list">
+  list(options: { style?: "books" | "feature" | "chapters"; items: ListItem[]; rowHeight?: number }): Node<"list">
   /** 1 至 5 个选项。selected 为当前项 id。 */
-  tabs(options: { items: { id: string; label: string; disabled?: boolean }[]; selected: string }): Node<"tabs">
+  tabs(options: { style?: "compact"; title?: string; items: { id: string; label: string; disabled?: boolean }[]; selected: string }): Node<"tabs">
   /** 仅放在 page.pager。页码从 1 开始，应用自行切页。 */
   pager(options: { page: number; total: number; prev: string; next: string }): Node<"pager">
   /** value 为 0 至 1 的比例。 */
@@ -161,7 +164,7 @@ export interface Responses {
   text: string; json: Json; stream: Stream; field: number | string; auth: Login
 }
 export type ImportSource = {
-  account: Account; origin: string; workId: string; revision: string; title: string
+  account: Account; origin: string; workId: string; revision: string; title: string; author?: string
 } & ({ format: "txt"; count: number } | { format: "epub"; count: 1 })
 export interface PendingImport {
   checkpoint: Checkpoint; workId: string; revision: string; title: string; nextIndex: number; count: number
@@ -226,9 +229,10 @@ export interface SDK {
     file(stream: Stream, options: { name: string }): Task<{ bookId: string }>
     /** book.import · 开始或恢复事务。已完成时直接取得 bookId。 */
     begin(source: ImportSource): Task<{ tx: Transaction; nextIndex: number } | { bookId: string }>
-    /** book.import · index 从 0 开始，收到确认后再提交下一章。 */
-    append(tx: Transaction, chapter: { index: number; uid: string; title: string; content: Stream }):
-      Task<{ nextIndex: number }>
+    /** book.import · index 从 0 开始，收到确认后再提交下一章。TXT 事务可直接传 UTF-8 text。 */
+    append(tx: Transaction, chapter: { index: number; uid: string; title: string } & (
+      { content: Stream; text?: never } | { text: string; content?: never }
+    )): Task<{ nextIndex: number }>
     /** book.import · 校验并正式入库。 */
     commit(tx: Transaction): Task<{ bookId: string }>
     /** book.import · 当前账号最多 64 条断点。 */

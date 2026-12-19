@@ -176,7 +176,7 @@
     function collection(kind,o,max) {
         if (!o || !isArray(o.items) || (!o.items.length && kind!=="list")) fail("INVALID");
         if (o.items.length>max) fail("LIMIT");
-        return {kind:kind,title:o.title,items:o.items,selected:o.selected,rowHeight:o.rowHeight};
+        return {kind:kind,title:o.title,style:o.style,items:o.items,selected:o.selected,rowHeight:o.rowHeight};
     }
 
     // Every painted rectangle is also its hit box. Native nodes retain no JS references.
@@ -216,14 +216,18 @@
             var flags=(item.selected ? 1 : 0)+(item.marked ? 2 : 0)+(item.win ? 4 : 0);
             if (item.disabled) flags+=8;
             put(kind,40+left,y+row*h,right-left,h,item,flags,
-                role===25 ? integer(item.shade,0,15) : 0);
+                role===25 ? integer(item.shade,0,15) : role===32 ? percent(item) : 0);
         }
     }
 
-    function rows(items,x,y,w,h) {
+    function percent(item) {
+        return item.progress==null ? 0 : 1+integer(item.progress,0,100);
+    }
+    function rows(items,x,y,w,h,role) {
         for (var i=0;i<items.length;++i) {
             var item=items[i];
-            put(7,x,y+i*h,w,h,item,item.disabled ? 8 : 0);
+            put(role || 7,x,y+i*h,w,h,item,(item.disabled ? 8 : 0)+(role===33 && item.current ? 2 : 0),
+                role===31 || role===34 ? percent(item) : 0);
         }
     }
 
@@ -247,14 +251,17 @@
             if (!items[i]) fail("INVALID");
             if (items[i].image) art=true;
         }
-        if (style==="image" || art) { role=10; h=224; }
+        if (style==="books") {
+            if (cols>3) fail("INVALID");
+            role=32; h=320;
+        } else if (style==="image" || art) { role=10; h=224; }
         else if (style==="tiles") { role=11; h=140; }
         else if (style==="board") { role=12; h=54; }
         else if (style==="directions") { role=16; h=60; }
         else if (style==="palette") role=25;
         else if (style==="touchpad") role=29;
         else if (style && style!=="plain") fail("INVALID");
-        h=integer(n.rowHeight===undefined ? h : n.rowHeight,role===10 ? 112 : 50,400);
+        h=integer(n.rowHeight===undefined ? h : n.rowHeight,role===10 ? 112 : role===32 ? 220 : 50,400);
         return {columns:cols,items:items,role:role,h:h,rows:floor((items.length+cols-1)/cols)};
     }
 
@@ -262,10 +269,10 @@
         var role,h,count=1;
         if (!n) fail("INVALID");
         if (n.kind==="text") {
-            role=n.style==="hint" ? 9 : n.style==="subtitle" ? 13 :
+            role=n.style==="frontispiece" ? 36 : n.style==="hint" ? 9 : n.style==="subtitle" ? 13 :
                 n.style==="metric" ? 14 : n.style==="title" ? 30 :
                 layout==="hero" && !index ? 8 : layout==="list" ? 13 : 1;
-            h=integer(n.height || (role===8 ? 420 : 56),50,500);
+            h=role===36 ? 444 : integer(n.height || (role===8 ? 420 : 56),50,500);
         } else if (n.kind==="button") {
             role=layout==="list" ? 7 : n.primary && !n.disabled ? 6 : 2;
             h=role===7 ? 96 : 76;
@@ -273,8 +280,8 @@
         else if (n.kind==="qr") { role=5; h=400; }
         else if (n.kind==="grid") return gridSlot(n);
         else if (n.kind==="list") {
-            role=7;
-            h=integer(n.rowHeight || 96,64,160);
+            role=n.style==="books" ? 31 : n.style==="chapters" ? 33 : n.style==="feature" ? 34 : 7;
+            h=integer(n.rowHeight || (role===34 ? 160 : 96),role===34 ? 144 : role===31 ? 96 : 64,160);
             count=n.items.length;
         } else if (n.kind==="tabs") { role=20; h=72; }
         else if (n.kind==="progress") { role=21; h=80; }
@@ -300,12 +307,18 @@
         for (i=0;i<count;i++) {
             var spec=slots[i], n=nodes[i], h=spec.h;
             if (n.kind==="grid") grid(spec,y,h);
-            else if (n.kind==="list") rows(n.items,40,y,604,h);
+            else if (n.kind==="list") rows(n.items,40,y,604,h,spec.role);
             else if (n.kind==="tabs") {
                 var cols=n.items.length;
+                var compact=n.style==="compact";
+                if (compact) {
+                    if (cols!==2) fail("INVALID");
+                    put(13,40,y,302,h,{label:n.title || ""});
+                }
                 for (var j=0;j<cols;j++) {
                     var left=floor(604*j/cols), right=floor(604*(j+1)/cols);
-                    put(20,40+left,y,right-left,h,n.items[j],n.items[j].id===n.selected ? 1 : 0);
+                    if (compact) put(35,360+j*142,y,142,h,n.items[j],n.items[j].id===n.selected ? 1 : 0,j);
+                    else put(20,40+left,y,right-left,h,n.items[j],n.items[j].id===n.selected ? 1 : 0);
                 }
             } else put(spec.role,40,y,604,h,n,(n.checked ? 1 : 0)+(n.disabled ? 8 : 0),n.value);
             y+=h*spec.rows;

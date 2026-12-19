@@ -119,8 +119,10 @@ async function boot() {
   fs = wasm.FS
   fs.mkdir("/card")
   fs.mkdir("/flash")
+  fs.mkdir("/grants")
   try {
     fs.mount(wasm.IDBFS,{},"/card")
+    fs.mount(wasm.IDBFS,{},"/grants")
     await sync(true)
   } catch {
     persistent = false

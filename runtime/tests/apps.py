@@ -1,4 +1,6 @@
 """Run packaged ES5 on Micro QuickJS. Host services are test doubles."""
+import base64
+import hashlib
 import os
 import json
 from pathlib import Path
@@ -6,6 +8,39 @@ import shutil
 import subprocess
 import sys
 import tempfile
+
+def encode_shards(plain, parts):
+    encoded = bytearray(base64.urlsafe_b64encode(plain).rstrip(b"="))
+    n = len(encoded)
+    if n >= 11:
+        tail_len = min(4, (n + 9) // 10)
+        decimal = ""
+        for b in reversed(encoded[n - tail_len:]):
+            decimal += str(sum((1 << (2 * bit)) for bit in range(8) if (b >> bit) & 1))
+        modulus = n - tail_len - 2
+        step = len(str(modulus))
+        pos = []
+        i = 0
+        while len(pos) < 10 and i + step < len(decimal):
+            pos.append(int(decimal[i:i + step]) % modulus)
+            pos.append(int(decimal[i + 1:i + 1 + step]) % modulus)
+            i += step
+        for pair in range(2, len(pos) + 1, 2):
+            for delta in (0, 1):
+                a, b = pos[pair - 1] + delta, pos[pair - 2] + delta
+                if a < n and b < n:
+                    encoded[a], encoded[b] = encoded[b], encoded[a]
+    elif n >= 4:
+        encoded[0], encoded[2] = encoded[2], encoded[0]
+        encoded[1], encoded[3] = encoded[3], encoded[1]
+    joined = b"X" + bytes(encoded)
+    total = len(joined)
+    shards = []
+    for idx in range(parts):
+        part = joined[idx * total // parts:(idx + 1) * total // parts]
+        digest = hashlib.md5(part).hexdigest().upper().encode("ascii")
+        shards.append((digest + part).decode("ascii"))
+    return shards
 
 here = Path(__file__).resolve().parent
 packages = Path(sys.argv[1]) if len(sys.argv) > 1 else here.parents[1] / "sdk-apps"
@@ -86,20 +121,59 @@ with tempfile.TemporaryDirectory(dir=here) as tmp:
         ("net.request", {"books": [{"bookId": "1001", "title": "测试书"}]}),
         ("net.request", {"chapters": [{"chapterUid": "1", "title": "第一章", "wordCount": 80}]}),
     ]
+    # Exercise real VM parsing and book detail rendering with a long directory.
+    for count in (64, 512):
+        chapters = [{"chapterUid": i+1, "title": f"测试章节{i+1}", "wordCount": 80,
+                     "level": 1, "chapterIdx": i, "extra": "x"*48} for i in range(count)]
+        toc = run("weread", "sleep:1", "sleep:1", "sleep:1", "tap:140,325", "sleep:1",
+                  replay=[("accounts.open", {"account": "fixture", "authenticated": True, "accountId": "A"}),
+                          *complete[-3:-1], ("net.request", {"data": [{"chapters": chapters}]})])
+        assert "测试章节1" in toc and str(count) in toc, toc
+    e0, e1, e3 = encode_shards(
+        "<html><body><h2>第一章</h2><p>春风拂面&amp;细雨绵绵。</p></body></html>".encode("utf-8"), 3
+    )
     download = [
         ("imports.begin", {"tx": "fixture", "nextIndex": 0}),
         ("net.request", "123456"),
-        ("net.request", "fixture-stream"),
+        ("net.request", e0),
+        ("net.request", e1),
+        ("net.request", e3),
         ("imports.append", {"nextIndex": 1}),
         ("imports.commit", {"bookId": "fixture"}),
     ]
     shelf = run("weread", *steps, "sleep:3050", "tap:140,325", "sleep:1",
-                "tap:480,1120", "sleep:1", "sleep:1", replay=complete + download)
+                "tap:480,1120", "sleep:2", "sleep:2", "sleep:2", "sleep:2", "sleep:2", replay=complete + download)
     assert "测试书" in shelf and "第一章" in shelf, shelf
     if packages.resolve() != (here.parents[1] / "sdk-apps").resolve():
         assert "下载到本地" in shelf and "已下载至本地书架" in shelf, shelf
         requests = [json.loads(line.split(" ", 2)[2])[0] for line in shelf.splitlines()
                     if line.startswith("replay net.request ")]
-        assert requests[-2]["field"] == "psvts" and requests[-2]["response"] == "field"
-        assert requests[-1]["method"] == "POST" and requests[-1]["response"] == "stream"
+        assert requests[-4]["field"] == "psvts" and requests[-4]["response"] == "field"
+        assert requests[-3]["url"].endswith("/e_0") and requests[-3]["response"] == "text"
+        assert requests[-2]["url"].endswith("/e_1") and requests[-2]["response"] == "text"
+        assert requests[-1]["url"].endswith("/e_3") and requests[-1]["response"] == "text"
+        appends = [json.loads(line.split(" ", 2)[2])[1] for line in shelf.splitlines()
+                   if line.startswith("replay imports.append ")]
+        assert len(appends) == 1 and appends[0]["title"] == "第一章"
+        assert appends[0]["text"] == "　　春风拂面&细雨绵绵。", appends[0]
+        # Regression check: multi-kilobyte Chinese XHTML chapter decodes cleanly
+        # within Micro QuickJS heap and timeout bounds.
+        big_para = "<p>山路曲折，风吹过松林，树旁的少年望见了一行大雁&amp;远山。</p>"
+        big_html = ("<html><body><h2>第一章</h2>" + big_para * 240 + "</body></html>").encode("utf-8")
+        be0, be1, be3 = encode_shards(big_html, 3)
+        big_dl = [
+            ("imports.begin", {"tx": "fixture-big", "nextIndex": 0}),
+            ("net.request", "654321"),
+            ("net.request", be0),
+            ("net.request", be1),
+            ("net.request", be3),
+            ("imports.append", {"nextIndex": 1}),
+            ("imports.commit", {"bookId": "fixture-big"}),
+        ]
+        big_out = run("weread", *steps, "sleep:3050", "tap:140,325", "sleep:1",
+                      "tap:480,1120", *(["sleep:2"] * 24), replay=complete + big_dl)
+        assert "已下载至本地书架" in big_out, big_out
+        big_appends = [json.loads(line.split(" ", 2)[2])[1] for line in big_out.splitlines()
+                       if line.startswith("replay imports.append ")]
+        assert len(big_appends) == 1 and big_appends[0]["text"].count("一行大雁&远山。") == 240
 print("Packaged app smoke tests passed with fixture services")

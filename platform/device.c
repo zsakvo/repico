@@ -910,7 +910,7 @@ static int dispatch(Device *d, SharedAction a)
         return sync_all(d);
     case ACT_APP:
         if (!d->script && (unsigned)i < (unsigned)d->model.app_count)
-            return app_launch(d,d->model.apps[i].path);
+            return app_launch(d,d->model.apps[i].path,a.value!=0);
         return RD_RANGE;
     case ACT_TRANSFER: return transfer(d,a.value ? i : 0);
     default: return RD_RANGE;

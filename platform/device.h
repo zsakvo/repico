@@ -18,6 +18,9 @@ typedef struct {
     struct {int32_t day; uint32_t ms;} history[93];
 } Preferences;
 
+// Persist only in the host's private storage. Never trust a grant file from a TF card.
+typedef struct { uint8_t digest[32]; uint32_t bits; } AppGrant;
+typedef enum { GRANT_READ, GRANT_WRITE, GRANT_DELETE } GrantOp;
 typedef struct Device {
     Sources sources;
     Catalog *library;
@@ -59,6 +62,7 @@ typedef struct Device {
     bool (*cancel_open)(void *context);
     int64_t open_started, next_open_poll, next_open_yield;
     bool open_overlay, open_cancelled;
+    bool (*grant_store)(GrantOp op,const char *key,AppGrant *record);
     struct AppPrompt *prompt;
     Script *script;
     Gesture gesture;

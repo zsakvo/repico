@@ -8,6 +8,8 @@ function createApp(sdk) {
     var covers = false;
     var images = {};
     var loadingImage = false;
+    var artworkIndex = 0;
+    var artworkIssue = false;
     var confirmLogout = false;
     var confirmDelete = false;
     var screen = "login";
@@ -24,6 +26,7 @@ function createApp(sdk) {
     var chapters = [];
     var chapterPage = 0;
     var pageSize = 7;
+    var listSize = 6;
     var plan = null;
     var transfer = null;
     var checkpoints = [];
@@ -86,18 +89,28 @@ function createApp(sdk) {
 
     function failed(error) {
         if (loadingImage) {
-            loadingImage = false;
-            status = "封面加载失败，仍可查看书目";
-            return;
+            artworkIssue = true;
+            return loadImages(artworkIndex + 1);
         }
-        if (account && error && Number(error.serviceCode) === -2012) return expired();
+        var svcCode = error && Number(error.serviceCode);
+        if (account && (svcCode === -2012 || svcCode === -2010)) return expired();
+        if (screen === "download" && transfer && transfer.endpoint) {
+            if (error && error.code === "AUTH_REQUIRED") {
+                forget();
+                status = message(error);
+                return;
+            }
+            if (error && error.code === "DENIED" && Number(error.status) === 403) {
+                return refreshOrSkip();
+            }
+            if (error && error.code === "INVALID") {
+                transfer.unavailable++;
+                return appendChapter("");
+            }
+        }
         if (screen === "download") {
             screen = "book";
             transfer = null;
-            if (error && error.code === "INVALID") {
-                status = "未取得支持离线保存的完整 EPUB";
-                return;
-            }
         }
         if (error && error.code === "AUTH_REQUIRED") forget();
         if (screen === "qr") {
@@ -140,7 +153,9 @@ function createApp(sdk) {
                 return signOut();
             }
             if (!event.ok && event.error && (event.error.code === "AUTH_REQUIRED" ||
-                Number(event.error.serviceCode) === -2012)) return failed(event.error);
+                Number(event.error.serviceCode) === -2012 || Number(event.error.serviceCode) === -2010)) {
+                return failed(event.error);
+            }
             return next();
         }
         if (!event.ok) return failed(event.error);
@@ -151,7 +166,7 @@ function createApp(sdk) {
         run(stage, function () { return sdk.net.request(options); }, function (value) {
             if (options.response === "json" && value) {
                 var code = value.errCode || value.errcode || value.errorCode;
-                if (Number(code) === -2012) return expired();
+                if (Number(code) === -2012 || Number(code) === -2010) return expired();
                 if (code && Number(code) !== 0) return failed({code: "DENIED"});
             }
             done(value);
@@ -171,6 +186,7 @@ function createApp(sdk) {
             account = session.account;
             if (session.authenticated === true) {
                 accountId = session.accountId || "";
+                try { covers = sdk.store.get("view", "rows") === "covers"; } catch (e) {}
                 restoreCache();
                 sync();
             }
@@ -250,9 +266,17 @@ function createApp(sdk) {
         return id.length <= 96 && /^[a-zA-Z0-9._-]+$/.test(id) ? id : "";
     }
 
+    function cleanTitle(value, max) {
+        if (typeof value !== "string") return "";
+        var text = value.replace(/[\x00-\x1f\x7f]/g, " ");
+        if (text.length <= max) return text;
+        var n = text.charCodeAt(max - 1);
+        return text.slice(0, n >= 55296 && n <= 56319 ? max - 1 : max);
+    }
+
     function label(value) {
         if (typeof value !== "string") return "";
-        var text = value.replace(/[\x00-\x1f]/g, " ");
+        var text = value.replace(/[\x00-\x1f\x7f]/g, " ");
         if (text.length <= 30) return text;
         var n = text.charCodeAt(29);
         return text.slice(0, n >= 55296 && n <= 56319 ? 29 : 30) + "…";
@@ -304,9 +328,10 @@ function createApp(sdk) {
         while (index < end && !books[index].cover) index++;
         if (index >= end) {
             loadingImage = false;
-            status = "";
+            status = artworkIssue ? "部分封面暂不可用" : "";
             return;
         }
+        artworkIndex = index;
         loadingImage = true;
         request("正在加载书封", {
             url: books[index].cover, method: "GET", response: "stream"
@@ -321,8 +346,11 @@ function createApp(sdk) {
     }
 
     function showCovers() {
-        images = {};
-        if (covers) loadImages(page * 4);
+        if (covers) {
+            artworkIssue = false;
+            images = {};
+            loadImages(page * 4);
+        }
     }
 
     function sync() {
@@ -333,21 +361,35 @@ function createApp(sdk) {
             }, function (data) {
                 var found = false;
                 var seen = {};
+                var progressMap = {};
                 var records = [];
+                visit(data, 0, function (node) {
+                    if (!Array.isArray(node.bookProgress)) return;
+                    for (var i = 0; i < node.bookProgress.length; i++) {
+                        var item = node.bookProgress[i];
+                        var pid = item && key(item.bookId);
+                        if (pid && !progressMap["p" + pid]) progressMap["p" + pid] = item;
+                    }
+                });
                 visit(data, 0, function (node) {
                     if (!Array.isArray(node.books)) return;
                     found = true;
                     for (var i = 0; i < node.books.length; i++) {
-                        var book = node.books[i];
+                        var entry = node.books[i];
+                        var book = entry && entry.bookId !== undefined ? entry : (entry && entry.book);
                         var id = book && key(book.bookId);
                         if (!id || seen["b" + id] || !label(book.title)) continue;
                         seen["b" + id] = true;
-                        var position = key(book.chapterUid || (book.progress && book.progress.chapterUid));
+                        var extra = progressMap["p" + id];
+                        var position = key(book.chapterUid || (book.progress && book.progress.chapterUid) ||
+                            (extra && extra.chapterUid));
+                        var progText = cloud(book) || (extra ? cloud(extra) : "");
                         records.push({id: id, title: label(book.title), author: label(book.author),
-                            cover: art(book.cover), progress: cloud(book), position: position});
+                            cover: art(book.cover), progress: progText, position: position});
                     }
                 });
                 if (!found) return failed({code: "INVALID"});
+                images = {};
                 books = records;
                 page = 0;
                 cached = false;
@@ -374,7 +416,11 @@ function createApp(sdk) {
                 var id = key(node.chapterUid);
                 if (!id || seen["c" + id] || !label(node.title)) return;
                 seen["c" + id] = true;
-                chapters.push({uid: id, title: label(node.title), wordCount: node.wordCount});
+                var idx = typeof node.chapterIdx === "number" && node.chapterIdx > 0 ? Math.floor(node.chapterIdx) : 0;
+                chapters.push({
+                    uid: id, idx: idx, title: label(node.title),
+                    fullTitle: cleanTitle(node.title, 96), wordCount: node.wordCount
+                });
             });
             for (var i = 0; i < chapters.length; i++) {
                 if (book.position === chapters[i].uid) chapterPage = Math.floor(i / pageSize);
@@ -389,35 +435,49 @@ function createApp(sdk) {
 
     function planDownload(book) {
         if (typeof transport === "undefined" || !transport || !transport.md5 ||
-            !transport.encodeId || !transport.contentBody) return null;
+            !transport.encodeId || !transport.contentBody || !transport.classifyResponse ||
+            !transport.decodeShards || !transport.xhtmlToText || !transport.normalizeTxt ||
+            !transport.makeHeading || !transport.stripRepeatedTitle) return null;
+        if (!chapters.length || chapters.length > 65535) return null;
         var parts = [];
         for (var i = 0; i < chapters.length; i++) {
             var chapter = chapters[i];
-            if (typeof chapter.wordCount !== "number" || chapter.wordCount < 0 ||
-                chapter.wordCount % 1 !== 0) return null;
-            parts.push(chapter.uid + ":" + chapter.wordCount);
+            var words = typeof chapter.wordCount === "number" && chapter.wordCount >= 0 &&
+                chapter.wordCount % 1 === 0 ? chapter.wordCount : 0;
+            parts.push(chapter.uid + ":" + words);
         }
         try {
-            var chapterId = chapters[0].uid;
-            var reader = origin + "/web/reader/" + transport.encodeId(book.id) +
-                "k" + transport.encodeId(chapterId);
+            transport.encodeId(book.id);
+            transport.encodeId(chapters[0].uid);
             var revision = transport.md5(parts.join("|"));
             if (!revision) return null;
-            return {reader: reader, chapterId: chapterId, revision: revision};
+            return {revision: revision};
         } catch (e) {
             return null;
         }
     }
 
+    function readerUrl(bookId, chapterUid) {
+        return origin + "/web/reader/" + transport.encodeId(bookId) + "k" + transport.encodeId(chapterUid);
+    }
+
+    function chapterStage() {
+        return "正在下载 " + (transfer.index + 1) + " / " + transfer.total + " 章";
+    }
+
     function finishImport(bookId) {
+        var skipped = transfer ? transfer.unavailable : 0;
         transfer = null;
         screen = "book";
         if (!bookId) return failed({code: "INVALID"});
-        status = "已下载至本地书架";
+        status = skipped > 0 ? "已下载至本地书架（" + skipped + " 章暂无内容）" : "已下载至本地书架";
     }
 
     function commit() {
         transfer.committing = true;
+        transfer.endpoint = "";
+        transfer.shards = [];
+        transfer.ratio = 1;
         run("正在保存到本地书架", function () {
             return sdk.imports.commit(transfer.tx);
         }, function (result) {
@@ -425,60 +485,232 @@ function createApp(sdk) {
         });
     }
 
-    function importFile(stream) {
-        run("正在校验 EPUB", function () {
+    function appendChapter(bodyText) {
+        transfer.endpoint = "";
+        transfer.shards = [];
+        var index = transfer.index;
+        var chapter = chapters[index];
+        var rawTitle = chapter.fullTitle || chapter.title;
+        var heading = transport.makeHeading(rawTitle, chapter.idx, index + 1);
+        var clean = bodyText ? transport.stripRepeatedTitle(rawTitle, bodyText) : "";
+        while (clean.length && clean.charCodeAt(clean.length - 1) === 10) {
+            clean = clean.slice(0, clean.length - 1);
+        }
+        if (!clean) clean = "（本章暂无内容）";
+        run(chapterStage(), function () {
             return sdk.imports.append(transfer.tx, {
-                index: 0, uid: plan.chapterId, title: selected.title, content: stream
+                index: index, uid: chapter.uid, title: heading, text: clean
             });
         }, function (result) {
-            if (!result || result.nextIndex !== 1) return failed({code: "INVALID"});
-            commit();
+            if (!result || result.nextIndex !== index + 1) return failed({code: "INVALID"});
+            transfer.index = result.nextIndex;
+            transfer.ratio = transfer.total ? transfer.index / transfer.total : 1;
+            if (transfer.index >= transfer.total) commit();
+            else nextChapter();
         });
     }
 
-    function fetchFile() {
+    function refreshOrSkip() {
+        transfer.endpoint = "";
+        transfer.shards = [];
+        if (!transfer.refreshed) {
+            transfer.refreshed = true;
+            transfer.psvts = "";
+            var chapter = chapters[transfer.index];
+            fetchTicket(chapter.uid, function () { fetchShard("e_0"); });
+            return;
+        }
+        transfer.unavailable++;
+        appendChapter("");
+    }
+
+    function driveJob(job, budget, done) {
+        if (!job.done) job.step(budget);
+        if (job.done) return done(job);
+        run(chapterStage(), function () {
+            return sdk.tasks.delay(1);
+        }, function () {
+            driveJob(job, budget, done);
+        });
+    }
+
+    function processShard(endpoint, info) {
+        if (info.kind === "error") {
+            if (info.code === -2012 || info.code === -2010) return expired();
+            transfer.unavailable++;
+            return appendChapter("");
+        }
+        if (info.kind === "empty") return refreshOrSkip();
+        if (info.kind === "zip") {
+            transfer.unavailable++;
+            return appendChapter("");
+        }
+        if (info.kind === "meta" && endpoint === "e_0") {
+            if (info.content) {
+                if (info.content.length < 8192 || !transport.createTxtNormalizer) {
+                    return appendChapter(transport.normalizeTxt(info.content));
+                }
+                return driveJob(transport.createTxtNormalizer(info.content), 8192, function (j) {
+                    appendChapter(j.result);
+                });
+            }
+            transfer.shards = [];
+            return fetchShard("t_0");
+        }
+        if (info.kind === "shard") {
+            transfer.shards.push(info.shard);
+            if (endpoint === "e_0") return fetchShard("e_1");
+            if (endpoint === "e_1") return fetchShard("e_3");
+            if (endpoint === "t_0") return fetchShard("t_1");
+            if (endpoint === "e_3" || endpoint === "t_1") {
+                var isXhtml = endpoint === "e_3";
+                var saved = transfer.shards;
+                transfer.shards = [];
+                var totalLen = 0;
+                for (var si = 0; si < saved.length; si++) totalLen += saved[si].length;
+                if (totalLen < 8192 || !transport.createShardDecoder) {
+                    var decoded = transport.decodeShards(saved, true);
+                    saved = null;
+                    if (!decoded) {
+                        transfer.unavailable++;
+                        return appendChapter("");
+                    }
+                    var bodyText = isXhtml ? transport.xhtmlToText(decoded) : transport.normalizeTxt(decoded);
+                    decoded = null;
+                    return appendChapter(bodyText);
+                }
+                var decoder = transport.createShardDecoder(saved, true);
+                saved = null;
+                run(chapterStage(), function () {
+                    return sdk.tasks.delay(1);
+                }, function () {
+                    driveJob(decoder, 8192, function (dec) {
+                        var decoded = dec.result;
+                        decoder = null;
+                        if (!decoded) {
+                            transfer.unavailable++;
+                            return appendChapter("");
+                        }
+                        var conv = isXhtml ? transport.createXhtmlConverter(decoded) : transport.createTxtNormalizer(decoded);
+                        decoded = null;
+                        run(chapterStage(), function () {
+                            return sdk.tasks.delay(1);
+                        }, function () {
+                            driveJob(conv, 8192, function (out) {
+                                var bodyText = out.result;
+                                conv = null;
+                                appendChapter(bodyText);
+                            });
+                        });
+                    });
+                });
+                return;
+            }
+        }
+        transfer.shards = [];
+        transfer.unavailable++;
+        appendChapter("");
+    }
+
+    function handleShard(endpoint, raw) {
+        transfer.endpoint = "";
+        if (typeof raw === "string" && raw.length >= 8192 && transport.createShardVerifier) {
+            var p = 0;
+            while (p < raw.length) {
+                var cc = raw.charCodeAt(p);
+                if (cc !== 32 && cc !== 9 && cc !== 13 && cc !== 10) break;
+                p++;
+            }
+            var first = p < raw.length ? raw.charCodeAt(p) : 0;
+            if (first !== 123 && first !== 0x50) { // not JSON '{' and not ZIP 'PK'
+                var verifier = transport.createShardVerifier(raw);
+                raw = null;
+                return driveJob(verifier, 8192, function (v) {
+                    processShard(endpoint, v.valid ? {kind: "shard", shard: v.shard} : {kind: "other"});
+                });
+            }
+        }
+        processShard(endpoint, transport.classifyResponse(raw));
+    }
+
+    function fetchShard(endpoint) {
+        var chapter = chapters[transfer.index];
+        var ref, body;
+        try {
+            var now = sdk.clock.now();
+            if (!now.synced || !now.timestamp) {
+                transfer = null;
+                screen = "book";
+                status = "请先校准系统时间";
+                return;
+            }
+            ref = readerUrl(selected.id, chapter.uid);
+            body = JSON.parse(transport.contentBody(selected.id, chapter.uid, transfer.psvts, now.timestamp));
+        } catch (e) {
+            return failed({code: "INVALID"});
+        }
+        transfer.endpoint = endpoint;
+        request(chapterStage(), {
+            url: origin + "/web/book/chapter/" + endpoint, referer: ref,
+            method: "POST", response: "text", body: body, account: account
+        }, function (raw) {
+            handleShard(endpoint, raw);
+        });
+    }
+
+    function fetchTicket(chapterUid, done) {
+        var url;
+        try {
+            url = readerUrl(selected.id, chapterUid);
+        } catch (e) {
+            return failed({code: "INVALID"});
+        }
         request("正在获取阅读页", {
-            url: plan.reader, method: "GET", response: "field", field: "psvts", account: account
+            url: url, method: "GET", response: "field", field: "psvts", account: account
         }, function (value) {
-            var body;
-            try {
-                if (!(typeof value === "number" || (typeof value === "string" && value.length))) {
-                    return failed({code: "INVALID"});
-                }
-                var now = sdk.clock.now();
-                if (!now.synced || !now.timestamp) {
-                    transfer = null;
-                    screen = "book";
-                    status = "请先校准系统时间";
-                    return;
-                }
-                body = JSON.parse(transport.contentBody(selected.id, plan.chapterId, value, now.timestamp));
-            } catch (e) {
+            if (!(typeof value === "number" || (typeof value === "string" && value.length))) {
                 return failed({code: "INVALID"});
             }
-            request("正在请求完整 EPUB", {
-                url: origin + "/web/book/chapter/e_0", referer: plan.reader,
-                method: "POST", response: "stream", body: body, account: account
-            }, importFile);
+            transfer.psvts = String(value);
+            done();
         });
+    }
+
+    function nextChapter() {
+        transfer.refreshed = false;
+        transfer.shards = [];
+        transfer.endpoint = "";
+        transfer.ratio = transfer.total ? transfer.index / transfer.total : 0;
+        var chapter = chapters[transfer.index];
+        if (!transfer.psvts) fetchTicket(chapter.uid, function () { fetchShard("e_0"); });
+        else fetchShard("e_0");
     }
 
     function download() {
         screen = "download";
-        transfer = {committing: false};
+        transfer = {
+            tx: null, index: 0, total: chapters.length, psvts: "",
+            refreshed: false, shards: [], endpoint: "", unavailable: 0,
+            committing: false, ratio: 0
+        };
         run("正在检查本地记录", function () {
-            return sdk.imports.begin({
+            var source = {
                 account: account, origin: origin, workId: selected.id, title: selected.title,
-                revision: plan.revision, count: 1, format: "epub"
-            });
+                revision: plan.revision, count: chapters.length, format: "txt"
+            };
+            if (selected.author) source.author = selected.author;
+            return sdk.imports.begin(source);
         }, function (result) {
             if (result && result.bookId) return finishImport(result.bookId);
-            if (!result || !result.tx || (result.nextIndex !== 0 && result.nextIndex !== 1)) {
+            if (!result || !result.tx || typeof result.nextIndex !== "number" ||
+                result.nextIndex < 0 || result.nextIndex > chapters.length) {
                 return failed({code: "INVALID"});
             }
             transfer.tx = result.tx;
-            if (result.nextIndex === 1) commit();
-            else fetchFile();
+            transfer.index = result.nextIndex;
+            transfer.ratio = transfer.total ? transfer.index / transfer.total : 1;
+            if (transfer.index >= transfer.total) commit();
+            else nextChapter();
         });
     }
 
@@ -549,7 +781,7 @@ function createApp(sdk) {
         }
         if (screen === "shelf") {
             var old = page;
-            page = Math.max(0, Math.min(page + delta, Math.ceil(books.length / (covers ? 4 : pageSize)) - 1));
+            page = Math.max(0, Math.min(page + delta, Math.ceil(books.length / (covers ? 4 : listSize)) - 1));
             if (old !== page) showCovers();
         }
         if (screen === "book") chapterPage = clamp(chapterPage, chapters.length);
@@ -558,15 +790,11 @@ function createApp(sdk) {
 
     function handle(event) {
         if (event.type === "result") return result(event);
-        if (event.type === "progress" && task && event.taskId === task.id && !afterCancel &&
-            screen === "download" && !transfer.committing) {
-            status = "已下载 " + Math.floor(event.completed / 1024) + " KB";
-            if (event.total > 0) status += " / " + Math.ceil(event.total / 1024) + " KB";
-            return;
-        }
+        if (event.type === "progress") return;
         if (event.type === "back") return back();
         if (event.type === "action" && event.id === "back") return back();
         if (loadingImage && task && (event.type === "action" || event.type === "swipe")) {
+            if (event.type === "action" && event.id === "covers") return;
             cancel(function () {
                 loadingImage = false;
                 handle(event);
@@ -608,12 +836,14 @@ function createApp(sdk) {
                 return;
             }
             if (id === "rows" || id === "covers") {
-                var first = page * (covers ? 4 : pageSize);
+                if (covers === (id === "covers")) return;
+                var first = page * (covers ? 4 : listSize);
                 covers = id === "covers";
-                page = Math.floor(first / (covers ? 4 : pageSize));
+                try { sdk.store.set("view", id); } catch (e) {}
+                page = Math.floor(first / (covers ? 4 : listSize));
                 return showCovers();
             }
-            var size = covers ? 4 : pageSize;
+            var size = covers ? 4 : listSize;
             for (i = page * size; i < books.length && i < (page + 1) * size; i++) {
                 if (id === "book." + i) return loadBook(books[i]);
             }
@@ -660,103 +890,134 @@ function createApp(sdk) {
         });
     }
 
+    function percent(book) {
+        var m = /^云端 (\d+)%$/.exec(book.progress || "");
+        return m && Number(m[1]) <= 100 ? Number(m[1]) : null;
+    }
+
+    function feature(book) {
+        var row = {title: book.title, detail: book.author || "微信读书", progress: percent(book)};
+        for (var k = 0; k < books.length; k++) {
+            if (book === books[k]) {
+                row.image = images["b" + k];
+                break;
+            }
+        }
+        return ui.list({style: "feature", items: [row], rowHeight: 160});
+    }
+
     function render() {
         var rows = [];
         var footer = [];
         var spec = {title: "微信读书", layout: "plain", children: rows, footer: footer};
         var items = [];
         var i;
+        var note = status;
         if (screen === "login") {
+            rows.push(ui.text("把书架带到小纸上", {style: "frontispiece"}));
+            rows.push(ui.text("查看云端进度，下载可离线的图书", {style: "hint", height: 76}));
             if (!task) {
-                rows.push(ui.emptyState({title: "登录后查看微信读书书架", detail: "账号授权由设备管理"}));
                 footer.push(account ? ui.button("login", "扫码登录", {primary: true}) :
                     ui.button("session", "重新检查账号"));
             }
         } else if (screen === "qr") {
             if (uid) {
+                rows.push(ui.text("请用微信扫码并确认", {style: "metric", height: 158}));
                 rows.push(ui.qr(origin + "/web/confirm?uid=" + uid));
-                rows.push(ui.text("二维码两分钟内有效", {style: "hint"}));
+                rows.push(ui.text("二维码两分钟内有效", {style: "hint", height: 98}));
+                if (task && !afterCancel) note = "";
             }
             if (!afterCancel) footer.push(ui.button("back", "取消登录"));
         } else if (screen === "shelf") {
-            spec.title = "微信读书 · 书架";
-            var size = covers ? 4 : pageSize;
-            if (temporary) rows.push(ui.text("登录未保存，仅本次有效", {style: "hint"}));
-            if (cached) rows.push(ui.text("上次同步的书目，最多 72 本", {style: "hint"}));
-            if (cacheIssue && !cached) rows.push(ui.text("书架缓存读写失败", {style: "hint"}));
-            if (!task || loadingImage || cached) {
-                rows.push(ui.tabs({selected: covers ? "covers" : "rows", items: [
+            var size = covers ? 4 : listSize;
+            var heading = "书架   " + books.length + " 本";
+            if (cached) heading = "上次同步   " + books.length + " 本";
+            if (temporary) note = "登录未保存，仅本次有效" + (note && !loadingImage ? " · " + note : "");
+            else if (loadingImage) note = "";
+            else if (cacheIssue && !note) note = "书架缓存读写失败";
+            if (books.length) {
+                rows.push(ui.tabs({title: heading, style: "compact", selected: covers ? "covers" : "rows", items: [
                     {id: "rows", label: "列表"}, {id: "covers", label: "封面"}
                 ]}));
                 for (i = page * size; i < books.length && i < (page + 1) * size; i++) {
                     var book = books[i];
-                    if (covers) {
-                        var tile = {id: "book." + i, label: book.title};
-                        if (images["b" + i]) tile.image = images["b" + i];
-                        items.push(tile);
-                    } else items.push({
-                        id: "book." + i, title: book.title, detail: book.author + "   " + book.progress
-                    });
+                    var item = {id: "book." + i, title: book.title, detail: book.author || "", progress: percent(book)};
+                    if (images["b" + i]) item.image = images["b" + i];
+                    if (covers && book.progress) item.detail = book.progress;
+                    items.push(item);
                 }
-                if (items.length) {
-                    rows.push(covers ? ui.grid({style: "image", columns: 2, items: items, rowHeight: 280}) :
-                        ui.list({items: items, rowHeight: 80}));
-                    pagination(spec, page, books.length, size);
-                }
-                if (!task || loadingImage) {
-                    footer.push(ui.button("account", "账号"));
-                    footer.push(ui.button("local", "下载记录"));
-                    footer.push(ui.button("sync", "同步书架", {primary: true}));
-                }
+                rows.push(covers ? ui.grid({style: "books", columns: 2, items: items, rowHeight: 338}) :
+                    ui.list({style: "books", items: items, rowHeight: 112}));
+                pagination(spec, page, books.length, size);
+            } else {
+                rows.push(ui.text(task ? "正在打开书架" : "书架还是空的", {style: "frontispiece"}));
+            }
+            if (!task || loadingImage) {
+                footer.push(ui.button("account", "账号"));
+                footer.push(ui.button("local", "下载记录"));
+                footer.push(ui.button("sync", "同步书架", {primary: true}));
             }
         } else if (screen === "account") {
-            spec.title = "账号管理";
-            rows.push(ui.text(temporary ? "仅本次登录" : "已登录微信读书", {style: "title", height: 112}));
-            rows.push(ui.text("当前书架 " + books.length + " 本，云端进度只读", {style: "hint"}));
+            spec.title = "账号与同步";
+            rows.push(ui.text(temporary ? "仅本次登录" : "已登录微信读书", {style: "title", height: 104}));
+            rows.push(ui.text("书架 " + books.length + " 本   ·   云端进度只读", {style: "subtitle", height: 72}));
             if (!task) {
-                rows.push(ui.button("clearCache", "清除书架缓存"));
-                rows.push(ui.button("signout", "退出登录或更换账号"));
+                rows.push(ui.list({rowHeight: 126, items: [
+                    {id: "clearCache", title: "清除书架缓存", detail: "保留已下载的本地图书"},
+                    {id: "signout", title: "退出登录", detail: "下次打开时可更换微信账号"}
+                ]}));
                 footer.push(ui.button("back", "返回书架"));
             }
         } else if (screen === "signout") {
+            rows.push(ui.text("退出登录", {style: "metric", height: 320}));
             if (!task) footer.push(ui.button("confirm", "重试退出登录"));
         } else if (screen === "book") {
-            spec.title = "章节目录";
-            rows.push(ui.text(selected.title, {style: "subtitle"}));
-            rows.push(ui.text(selected.progress || "暂无云端阅读进度", {style: "hint"}));
+            spec.title = "图书详情";
+            rows.push(feature(selected));
+            var meta = "目录   " + chapters.length + " 章";
+            if (selected.progress && percent(selected) === null) meta += "    ·    " + selected.progress;
+            if (!task && chapters.length) rows.push(ui.text(meta, {style: "subtitle", height: 60}));
             if (!task) {
                 for (i = chapterPage * pageSize; i < chapters.length && i < (chapterPage + 1) * pageSize; i++) {
                     var chapter = chapters[i];
                     var words = chapter.wordCount;
                     var detail = typeof words === "number" && words > 0 ? words + " 字" : "";
-                    if (selected.position === chapter.uid) detail = "云端在读    " + detail;
-                    items.push({title: (i + 1) + "  " + chapter.title, detail: detail});
+                    var current = selected.position === chapter.uid;
+                    items.push({title: chapter.title, current: current, detail: current ? "云端在读" : detail});
                 }
-                if (items.length) rows.push(ui.list({items: items, rowHeight: 86}));
+                if (items.length) rows.push(ui.list({style: "chapters", items: items, rowHeight: 76}));
                 pagination(spec, chapterPage, chapters.length, pageSize);
-                footer.push(ui.button("reload", "重新获取目录"));
-                if (plan) footer.push(ui.button("download", "下载到本地", {primary: true}));
+                footer.push(ui.button("reload", "刷新目录"));
+                if (plan && status.indexOf("已下载至本地书架") !== 0) footer.push(ui.button("download", "下载到本地", {primary: true}));
             }
         } else if (screen === "download") {
             spec.title = "下载到本地";
-            rows.push(ui.text(selected.title, {style: "title", height: 112}));
-            rows.push(ui.text("仅保存服务授权提供的完整 EPUB", {style: "hint"}));
+            rows.push(feature(selected));
+            rows.push(ui.text("逐章下载 TXT   ·   保存到本地书架", {style: "subtitle", height: 112}));
+            if (transfer.ratio != null && !transfer.committing) {
+                rows.push(ui.progress({value: transfer.ratio, label: status || ("已完成 " + transfer.index + " / " + transfer.total + " 章")}));
+                note = "";
+            }
             if (!transfer.committing && !afterCancel) footer.push(ui.button("back", "停止下载"));
         } else if (screen === "local") {
-            spec.title = "未完成下载";
+            spec.title = "下载记录";
             if (!task) {
                 for (i = checkpointPage * pageSize; i < checkpoints.length && i < (checkpointPage + 1) * pageSize; i++) {
                     var item = checkpoints[i];
-                    items.push({id: "item." + i, title: label(item.title), detail: item.nextIndex + " / " + item.count});
+                    items.push({id: "item." + i, title: label(item.title), detail: "未完成   " + item.nextIndex + " / " + item.count});
                 }
-                if (items.length) rows.push(ui.list({items: items, rowHeight: 92}));
+                if (items.length) rows.push(ui.list({style: "books", items: items, rowHeight: 104}));
+                else if (status === "没有未完成的下载") {
+                    rows.push(ui.text(status, {style: "frontispiece"}));
+                    note = "已完成的图书可在本地书架查看";
+                }
                 pagination(spec, checkpointPage, checkpoints.length, pageSize);
                 footer.push(ui.button("back", "返回书架"));
                 footer.push(ui.button("refresh", "刷新记录"));
             }
         } else if (screen === "discard") {
-            spec.title = "下载记录";
-            rows.push(ui.text(label(checkpoint.title), {style: "title", height: 112}));
+            spec.title = "未完成的下载";
+            rows.push(feature({title: label(checkpoint.title)}));
             if (checkpoint.count > 0) rows.push(ui.progress({
                 value: Math.min(1, Math.max(0, checkpoint.nextIndex / checkpoint.count)),
                 label: checkpoint.nextIndex + " / " + checkpoint.count
@@ -766,7 +1027,7 @@ function createApp(sdk) {
                 footer.push(ui.button("resume", "返回书目", {primary: true}));
             }
         }
-        if (status) rows.push(ui.text(status, {style: "hint"}));
+        if (note) rows.push(ui.text(note, {style: "hint"}));
         if (confirmLogout || confirmDelete) spec.overlay = ui.confirm({
             title: confirmLogout ? "退出登录" : "删除断点",
             message: confirmLogout ? "清除此设备上的登录信息和缓存？" : "删除断点后需要重新下载",

@@ -549,6 +549,10 @@ void shell(View *v) {
         label(v,x+8,y+124,274,33,C,app ? app->name : titles[idx]);
         label(v,x+8,y+172,274,24,M|C,description);
         if (i<4) fill(v,x,y+250,290,1,12);
+        if (app && hold(v,x,y,290,251)) {
+            emit(v,ACT_APP,idx,1);
+            return;
+        }
         if (!u->tab && hold(v,x,y,290,251)) {
             u->arrange=i;
             damage(v,75);
@@ -568,6 +572,7 @@ void shell(View *v) {
     }
     if (!count) label(v,40,650,604,30,C|M,v->m->sd_ready ? "未发现应用" : "未挂载存储卡");
     if (!u->tab) label(v,40,1076,604,25,C|M,u->arrange<0 ? "长按应用调整顺序" : "点目标位置移动应用");
+    if (u->tab && count) label(v,40,1068,604,24,C|M,"长按应用管理权限");
     if (count>6) pager(v,197,&u->page,pages(count,6));
     else dots(v,1+u->tab);
 }
