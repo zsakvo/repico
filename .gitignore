@@ -39,3 +39,4 @@ __pycache__/
 *.epub
 *.core
 *.tmp
+node_modules/

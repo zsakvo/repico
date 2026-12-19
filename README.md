@@ -4,7 +4,7 @@
 
 **开发版** · ESP-IDF 6.1 · 684 × 1216 · 16 级灰度 · 16 MiB Flash · 8 MiB PSRAM
 
-[使用指南](spec/development.md) · [构建与测试](docs/build.md) · [插件 SDK](spec/plugin-sdk.md) · [更新与回退](spec/maintenance.md) · [贡献指南](CONTRIBUTING.md)
+[使用指南](spec/development.md) · [构建与测试](docs/build.md) · [TypeScript 插件开发](docs/plugin-development.md) · [插件 SDK](spec/plugin-sdk.md) · [更新与回退](spec/maintenance.md) · [贡献指南](CONTRIBUTING.md)
 
 | 桌面 | 书架 | 正文 | 阅读工具 |
 | --- | --- | --- | --- |
@@ -40,6 +40,18 @@ make inspect
 - **阅读**　按书保存进度和排版，支持内嵌封面、插图缩放、书内链接、搜索、选字和摘录。EPUB 使用[有限的 CSS 子集](reader/README.md)，不支持 DRM。
 - **设备**　支持 Wi-Fi、校时、蓝牙翻页、USB 整卡共享和局域网传书。完整中文字库可选，首次开机可跳过联网。
 - **扩展**　[随附应用](sdk-apps/README.md)包括微信读书、获取封面、字体下载、阅读手记、离线词典、网络书库、静态锁屏、设备诊断、五子棋和 2048。外部网站可能拒绝请求。微信读书进度只读，仅能保存服务授权提供的完整文件。
+
+## 开发第一个插件
+
+准备 Python 3.11+、Node.js 22+ 和 npm。下面的命令会在仓库旁创建独立项目，安装固定版本的依赖并打包。开发插件无需安装 ESP-IDF。
+
+```sh
+python3 tools/create_plugin.py ../counter --id org.example.counter --name 随手计数
+cd ../counter
+npm run build
+```
+
+用 VS Code 打开项目目录，在 `src/main.ts` 输入 `sdk.` 查看补全。将 `dist/org.example.counter.zip` 解压到卡根目录。详见[插件开发指南](docs/plugin-development.md)，包含独立脚手架、清单提示和异步任务示例。
 
 ## 参与开发
 

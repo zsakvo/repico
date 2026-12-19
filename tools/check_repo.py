@@ -13,7 +13,7 @@ LOCAL = {
 }
 UNWANTED = re.compile(
     r"^(?:build(?:-[^/]+)?/|spec/frames/|backups/|dist/)|"
-    r"(?:^|/)(?:managed_components|__pycache__|\.venv|\.env(?:\..*)?|\.DS_Store|sdkconfig(?:\.old)?)(?:/|$)|"
+    r"(?:^|/)(?:managed_components|node_modules|__pycache__|\.venv|\.env(?:\..*)?|\.DS_Store|sdkconfig(?:\.old)?)(?:/|$)|"
     r"\.(?:log|key|pem|p12|pyc|pgm|elf|map|zip|epub|tmp|core)$", re.I
 )
 PRIVATE = re.compile(

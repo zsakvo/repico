@@ -1,0 +1,31 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["id", "name", "version", "sdk", "permissions", "origins"],
+  "properties": {
+    "id": { "type": "string", "maxLength": 48, "pattern": "^[a-z](?:[a-z0-9-]*[a-z0-9])?(?:\\.[a-z](?:[a-z0-9-]*[a-z0-9])?)+$", "description": "小写反向域名，决定存储卡目录" },
+    "name": { "type": "string", "minLength": 1, "maxLength": 95, "description": "应用名称，最多 95 个 UTF-8 字节" },
+    "detail": { "type": "string", "minLength": 1, "maxLength": 63, "description": "应用简介，最多 63 个 UTF-8 字节" },
+    "icon": { "type": "string", "description": "固件内置图标" },
+    "version": { "type": "string", "maxLength": 31, "pattern": "^(0|[1-9][0-9]*)(\\.(0|[1-9][0-9]*)){2}$" },
+    "sdk": { "const": 1 },
+    "permissions": {
+      "type": "object",
+      "required": ["required", "optional"],
+      "additionalProperties": false,
+      "properties": {
+        "required": { "$ref": "#/definitions/permissions" },
+        "optional": { "$ref": "#/definitions/permissions" }
+      }
+    },
+    "origins": {
+      "type": "array", "maxItems": 24, "uniqueItems": true,
+      "items": { "type": "string", "pattern": "^https://[a-z0-9.-]+(:[0-9]+)?$", "maxLength": 95 },
+      "description": "有 network 权限时填写完整 HTTPS 来源，不能带路径"
+    }
+  },
+  "definitions": {
+    "permissions": { "type": "array", "uniqueItems": true, "items": { "type": "string" } }
+  }
+}

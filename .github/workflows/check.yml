@@ -18,5 +18,7 @@ jobs:
         run: python3 tools/check_repo.py
       - name: Run offline tests
         run: make test
+      - name: Check standalone TypeScript plugin and SDK completions
+        run: python3 tests/plugin_kit.py
       - name: Verify tracked files are unchanged
         run: git diff --exit-code

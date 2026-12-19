@@ -6,6 +6,8 @@ SDK 1 · 2026-12-19 · 开发预览版
 
 ## 1. 第一个应用
 
+推荐从 [TypeScript 脚手架](../docs/plugin-development.md) 开始。类型声明、清单提示和打包器随项目提供。以下展示设备实际加载的 JavaScript 入口。
+
 将包放在 TF 卡的 `/pico-apps/org.example.hello/`。清单文件为 `manifest.json`，入口固定为 `main.js`，可选字段 `icon` 为内置符号名（例如 `apps`），`detail` 为应用简介。当前包由清单和脚本两个文件组成。
 
 ```json

@@ -1,4 +1,4 @@
-"""Package SDK v1 directories. No code concatenation, embedded grants or app hashes."""
+"""Package SDK v1 directories. Combine optional library.js with main.js."""
 import argparse
 import io
 import json
@@ -13,6 +13,10 @@ ROOT = Path(__file__).resolve().parents[1]
 SEED = ROOT / "sdk-apps"
 BUILD = ROOT / "build"
 FILES = ("manifest.json", "main.js")
+CAPABILITIES = {
+    "network", "cover.write", "font.install", "library.read", "account",
+    "book.import", "font.manage", "reading.read", "dictionary.read", "standby.write",
+}
 
 
 def unique(pairs):
@@ -22,10 +26,14 @@ def unique(pairs):
     return obj
 
 
+def valid_id(key):
+    return (isinstance(key, str) and len(key) <= 48 and re.fullmatch(r"[a-z][a-z0-9-]*(?:\.[a-z][a-z0-9-]*)+", key)
+            and not key.endswith("-") and "-." not in key)
+
+
 def package(path):
     key = path.name
-    if (len(key) > 48 or not re.fullmatch(r"[a-z][a-z0-9-]*(?:\.[a-z][a-z0-9-]*)+", key)
-            or key.endswith("-") or "-." in key):
+    if not valid_id(key):
         raise ValueError("invalid reverse-domain package id")
     if path.is_symlink() or any((path / name).is_symlink() for name in FILES):
         raise ValueError("package links are not allowed")
@@ -57,8 +65,7 @@ def package(path):
     if set(perms) != {"required","optional"} or not all(isinstance(v,list) for v in perms.values()):
         raise ValueError(f"{key}: invalid permission list")
     caps = perms["required"]+perms["optional"]
-    known = {"network","cover.write","font.install","library.read","account","book.import","font.manage","reading.read","dictionary.read","standby.write"}
-    if not set(caps)<=known or len(set(caps))!=len(caps):
+    if not set(caps) <= CAPABILITIES or len(set(caps))!=len(caps):
         raise ValueError(f"{key}: unknown or duplicate permission")
     origins = obj["origins"]
     if (not isinstance(origins,list) or len(origins)>24 or len(set(origins))!=len(origins)
