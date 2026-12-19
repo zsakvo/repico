@@ -1,6 +1,6 @@
 # Repico 插件
 
-使用 Node.js 22+、npm 和 Python 3.11+。用 VS Code 打开本目录，编辑 `src/main.ts` 与 `manifest.json`。新检出项目先运行 `npm ci`。无需安装全局 TypeScript、ESP-IDF 或固件源码。
+使用 Node.js 22+ 和 npm。初始化、类型检查和打包均在本机的 Node.js 中运行。用 VS Code 打开本目录，编辑 `src/main.ts` 与 `manifest.json`。新检出项目先运行 `npm ci`。无需安装全局 TypeScript、ESP-IDF 或固件源码。
 
 - `npm run check` 检查类型、模块和包内容，不写入 dist。
 - 在 VS Code 运行默认构建任务（macOS 用 ⇧⌘B，Windows 和 Linux 用 Ctrl+Shift+B），或使用 `npm run build` 生成 `dist/<id>.zip`。解压到 TF 卡根目录，检查 `/pico-apps/<id>/main.js` 和同目录的清单，安全弹出并重新扫描。构建失败不会覆盖上次成功的包。

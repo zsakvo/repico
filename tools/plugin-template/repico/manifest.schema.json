@@ -26,6 +26,9 @@
     }
   },
   "definitions": {
-    "permissions": { "type": "array", "uniqueItems": true, "items": { "type": "string" } }
+    "permissions": { "type": "array", "uniqueItems": true, "items": { "type": "string", "enum": [
+      "account", "book.import", "cover.write", "dictionary.read", "font.install",
+      "font.manage", "library.read", "network", "reading.read", "standby.write"
+    ] } }
   }
 }

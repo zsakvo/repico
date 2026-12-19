@@ -19,7 +19,7 @@ apps:
 	$(PYTHON) tools/bundle_apps.py
 
 plugin-kit:
-	$(PYTHON) tools/create_plugin.py --export
+	node tools/create-repico.mjs --export
 
 test: apps
 	PYTHON="$(PYTHON)" sh tools/check.sh

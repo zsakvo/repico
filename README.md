@@ -43,10 +43,10 @@ make inspect
 
 ## 开发第一个插件
 
-准备 Python 3.11+、Node.js 22+ 和 npm。下面的命令会在仓库旁创建独立项目，安装固定版本的依赖并打包。开发插件无需安装 ESP-IDF。
+准备 Node.js 22+ 和 npm。下面的命令会在仓库旁创建独立项目，安装固定版本的依赖并打包。开发插件无需安装 ESP-IDF。
 
 ```sh
-python3 tools/create_plugin.py ../counter --id org.example.counter --name 随手计数
+node tools/create-repico.mjs ../counter --id org.example.counter --name 随手计数
 cd ../counter
 npm run build
 ```

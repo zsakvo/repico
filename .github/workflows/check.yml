@@ -19,6 +19,6 @@ jobs:
       - name: Run offline tests
         run: make test
       - name: Check standalone TypeScript plugin and SDK completions
-        run: python3 tests/plugin_kit.py
+        run: node tests/plugin_kit.mjs
       - name: Verify tracked files are unchanged
         run: git diff --exit-code

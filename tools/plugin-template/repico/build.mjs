@@ -1,7 +1,6 @@
-import { spawnSync } from "node:child_process"
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
-import { tmpdir } from "node:os"
-import { join, relative, resolve } from "node:path"
+import { readFileSync } from "node:fs"
+import { relative, resolve } from "node:path"
+import { validateManifest, packagePlugin } from "./package.mjs"
 import { rollup } from "rollup"
 import ts from "typescript"
 
@@ -68,28 +67,11 @@ async function bundle() {
 
 async function main() {
   const raw = readFileSync("manifest.json")
-  const { id, icon } = JSON.parse(raw.toString())
-  // The original bytes, including duplicate keys, go through the firmware packager.
-  if (typeof id !== "string" || !/^[a-z][a-z0-9.-]{0,47}$/.test(id)) throw new Error("无效的应用 ID")
-  const schema = JSON.parse(readFileSync("repico/manifest.schema.json", "utf8"))
-  if (icon !== undefined && !schema.properties.icon.enum.includes(icon)) throw new Error("未知的内置图标 " + icon)
+  const id = validateManifest(raw)
   const code = await bundle()
-  const temp = mkdtempSync(join(tmpdir(), "repico-"))
-  try {
-    const dir = join(temp, id)
-    mkdirSync(dir)
-    writeFileSync(join(dir, "manifest.json"), raw)
-    writeFileSync(join(dir, "main.js"), code)
-    const zip = join(check ? temp : "dist", id + ".zip")
-    const python = process.env.PYTHON || (process.platform === "win32" ? "python" : "python3")
-    const out = spawnSync(python, ["repico/bundle_apps.py", "--package", dir, "--out", zip], { encoding: "utf8" })
-    if (out.error) throw out.error
-    if (out.status !== 0) throw new Error(out.stderr.trim().split("\n").pop() || "打包失败")
-    console.log("main.js  " + Buffer.byteLength(code) + " / 196608 bytes")
-    console.log(check ? "类型与插件包检查通过" : "已生成 " + zip + "，解压到存储卡根目录即可")
-  } finally {
-    rmSync(temp, { recursive: true, force: true })
-  }
+  const zip = packagePlugin(id, raw, code, check)
+  console.log("main.js  " + Buffer.byteLength(code) + " / 196608 bytes")
+  console.log(check ? "类型与插件包检查通过" : "已生成 " + zip + "，解压到存储卡根目录即可")
 }
 
 main().catch(error => {

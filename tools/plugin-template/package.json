@@ -6,8 +6,12 @@
     "check": "node repico/build.mjs --check",
     "build": "node repico/build.mjs"
   },
-  "engines": { "node": ">=22" },
+  "engines": {
+    "node": ">=22"
+  },
   "devDependencies": {
+    "ajv": "8.20.0",
+    "fflate": "0.8.4",
     "rollup": "4.71.1",
     "typescript": "5.9.3"
   }
