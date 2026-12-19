@@ -1,0 +1,13 @@
+{
+  "id": "org.pico.hello",
+  "name": "设备诊断",
+  "version": "1.0.0",
+  "sdk": 1,
+  "icon": "hello",
+  "detail": "检查设备信息、灰阶和触控",
+  "permissions": {
+    "required": [],
+    "optional": []
+  },
+  "origins": []
+}

@@ -1,0 +1,5 @@
+{
+  "id":"org.pico.desk", "name":"桌面工具", "sdk":1, "version":"1.0.0",
+  "detail":"专注、双人计分与阅读便签", "icon":"clock",
+  "permissions":{"required":[],"optional":[]}, "origins":[]
+}

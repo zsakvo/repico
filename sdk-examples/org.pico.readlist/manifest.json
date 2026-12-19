@@ -1,0 +1,5 @@
+{
+  "id":"org.pico.readlist", "name":"阅读清单", "sdk":1, "version":"1.0.0",
+  "detail":"选书、排序和标记读完", "icon":"bookmark",
+  "permissions":{"required":[],"optional":[]}, "origins":[]
+}

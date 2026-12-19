@@ -1,0 +1,3 @@
+config PICO_LUMI
+    bool "Lumi single application slot layout"
+    default n

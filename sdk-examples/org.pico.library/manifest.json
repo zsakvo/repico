@@ -1,0 +1,13 @@
+{
+  "id": "org.pico.library",
+  "sdk": 1,
+  "name": "网络书库",
+  "detail": "OPDS 与 WebDAV 书目浏览和导入",
+  "icon": "book",
+  "version": "1.0.0",
+  "permissions": {
+    "required": ["network", "book.import"],
+    "optional": []
+  },
+  "origins": ["https://www.gutenberg.org"]
+}

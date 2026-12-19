@@ -1,0 +1,12 @@
+{
+  "id": "org.example.calendar",
+  "name": "月历",
+  "version": "1.0.0",
+  "sdk": 1,
+  "detail": "按月查看公历日期",
+  "permissions": {
+    "required": [],
+    "optional": []
+  },
+  "origins": []
+}

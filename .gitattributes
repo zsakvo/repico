@@ -1,0 +1,22 @@
+* text=auto eol=lf
+*.ttf binary
+*.der binary
+*.bin binary
+*.pdf binary
+*.ots binary
+*.png binary
+*.inc linguist-generated=true
+runtime/vendor/** linguist-vendored=true
+reader/vendor/** linguist-vendored=true
+platform/vendor/** linguist-vendored=true
+factory/** linguist-vendored=true
+sdk-apps/org.pico.weread/library.js linguist-vendored=true
+# Exact third-party input and notice bytes are retained.
+factory/** -text
+spec/assets/*OFL.txt -text
+# Do not rewrite vendor sources or upstream license notices.
+factory/** -whitespace
+platform/vendor/** -whitespace
+runtime/vendor/** -whitespace
+reader/vendor/** -whitespace
+spec/assets/*OFL.txt -whitespace

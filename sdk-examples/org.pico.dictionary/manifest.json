@@ -1,0 +1,13 @@
+{
+  "id": "org.pico.dictionary",
+  "name": "离线词典",
+  "icon": "search",
+  "version": "1.0.0",
+  "sdk": 1,
+  "detail": "使用本机 StarDict 词库查词",
+  "permissions": {
+    "required": ["dictionary.read"],
+    "optional": []
+  },
+  "origins": []
+}

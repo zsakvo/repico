@@ -1,0 +1,22 @@
+{
+  "id": "org.pico.weread",
+  "name": "微信读书",
+  "version": "1.0.0",
+  "sdk": 1,
+  "icon": "weread",
+  "detail": "扫码登录，下载授权图书",
+  "permissions": {
+    "required": [
+      "network",
+      "account",
+      "book.import"
+    ],
+    "optional": []
+  },
+  "origins": [
+    "https://weread.qq.com",
+    "https://weread-1258476243.file.myqcloud.com",
+    "https://cdn.weread.qq.com",
+    "https://rescdn.qqmail.com"
+  ]
+}

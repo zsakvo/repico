@@ -1,0 +1,41 @@
+{
+  "id": "org.pico.covers",
+  "name": "获取封面",
+  "version": "1.0.0",
+  "sdk": 1,
+  "icon": "covers",
+  "detail": "按书名搜索并更换封面",
+  "permissions": {
+    "required": [
+      "network",
+      "cover.write"
+    ],
+    "optional": [
+      "library.read"
+    ]
+  },
+  "origins": [
+    "https://zh.wikipedia.org",
+    "https://en.wikipedia.org",
+    "https://upload.wikimedia.org",
+    "https://m.qidian.com",
+    "https://bookcover.yuewen.com",
+    "https://www.ciweimao.com",
+    "https://e1.kuangxiangit.com",
+    "https://book.douban.com",
+    "https://img1.doubanio.com",
+    "https://img2.doubanio.com",
+    "https://img3.doubanio.com",
+    "https://img9.doubanio.com",
+    "https://openlibrary.org",
+    "https://covers.openlibrary.org",
+    "https://archive.org",
+    "https://ia903200.us.archive.org",
+    "https://ia800505.us.archive.org",
+    "https://www.youshu.me",
+    "https://fanqienovel.com",
+    "https://p3-novel-sign.byteimg.com",
+    "https://p6-novel-sign.byteimg.com",
+    "https://p9-novel-sign.byteimg.com"
+  ]
+}

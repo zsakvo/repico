@@ -1,0 +1,13 @@
+{
+  "id": "org.pico.go",
+  "name": "五子棋",
+  "version": "1.0.0",
+  "sdk": 1,
+  "icon": "gomoku",
+  "detail": "双人对弈，可悔棋续局",
+  "permissions": {
+    "required": [],
+    "optional": []
+  },
+  "origins": []
+}

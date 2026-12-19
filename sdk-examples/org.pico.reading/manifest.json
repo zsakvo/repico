@@ -1,0 +1,1 @@
+{"id":"org.pico.reading","sdk":1,"version":"1.0.0","name":"阅读手记","icon":"bookmark","detail":"阅读日历与摘录","permissions":{"required":["reading.read"],"optional":[]},"origins":[]}

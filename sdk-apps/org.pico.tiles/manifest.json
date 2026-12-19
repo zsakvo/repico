@@ -1,0 +1,13 @@
+{
+  "id": "org.pico.tiles",
+  "name": "2048",
+  "version": "1.0.0",
+  "sdk": 1,
+  "icon": "tiles",
+  "detail": "合并方块，挑战最高分",
+  "permissions": {
+    "required": [],
+    "optional": []
+  },
+  "origins": []
+}

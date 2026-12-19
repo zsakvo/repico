@@ -1,0 +1,22 @@
+name: Host checks
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  host:
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Check files and documentation
+        run: python3 tools/check_repo.py
+      - name: Run offline tests
+        run: make test
+      - name: Verify tracked files are unchanged
+        run: git diff --exit-code

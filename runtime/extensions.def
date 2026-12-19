@@ -1,0 +1,4 @@
+SDK_TASK(days,"reading.days",EXTENSION,SDK_READING,0)
+SDK_TASK(excerpts,"reading.excerpts",EXTENSION,SDK_READING,1)
+SDK_TASK(lookup,"dictionary.lookup",EXTENSION,SDK_DICTIONARY,1)
+SDK_TASK(apply,"standby.apply",EXTENSION,SDK_STANDBY,1)

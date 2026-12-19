@@ -1,0 +1,41 @@
+# IDF outputs. runtime/vendor/build is a source directory, never ignore it.
+/build/
+/build-*/
+/managed_components/
+/sdkconfig
+/sdkconfig.old
+/runtime/tests/script-cli
+/tests/ui-tmp/
+/*.log
+__pycache__/
+*.pyc
+.DS_Store
+
+# Local design references and optional third-party inputs
+/spec/frames/
+/spec/assets/icons.bin
+/spec/assets/glyphs.json
+/spec/assets/ChillDuanSansVF.ttf
+# Generated from sdk-apps/release.json
+/main/apps.bin
+/.venv/
+/.pytest_cache/
+/.hypothesis/
+/.cache/
+/.idea/
+/.vscode/
+/dist/
+/backups/
+.env
+.env.*
+*.pem
+*.key
+*.p12
+*.log
+*.pgm
+*.elf
+*.map
+*.zip
+*.epub
+*.core
+*.tmp

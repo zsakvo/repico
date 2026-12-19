@@ -1,0 +1,20 @@
+{
+  "id": "org.pico.fonts",
+  "name": "字体下载",
+  "version": "1.0.0",
+  "sdk": 1,
+  "icon": "download_font",
+  "detail": "分类下载、预览与管理字体",
+  "permissions": {
+    "required": [
+      "network",
+      "font.install"
+    ],
+    "optional": [
+      "font.manage"
+    ]
+  },
+  "origins": [
+    "https://raw.githubusercontent.com"
+  ]
+}
